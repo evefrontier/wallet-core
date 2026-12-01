@@ -96,7 +96,7 @@
     "clean": "rm -rf ./dist ./docs",
     "build": "tsdown",
     "build:watch": "tsdown --watch",
-    "gen:mvr": "bun run scripts/gen-mvr-seed.ts && mvr-static --directory src/tenant/mvr --include worldTypeKeys.ts --output src/tenant/mvr/mvrCache.generated.ts --force",
+    "gen:mvr": "bun run scripts/gen-mvr-seed.ts && mvr-static --directory src/tenant/mvr --include worldTypeKeys.ts --output src/tenant/mvr/mvrCache.generated.ts --force && bun run scripts/sort-mvr-cache.ts && biome format --write src/tenant/mvr/mvrCache.generated.ts",
     "docs": "typedoc",
     "docs:md": "typedoc --plugin typedoc-plugin-markdown --out docs/markdown",
     "docs:serve": "typedoc && bunx serve docs/api",
