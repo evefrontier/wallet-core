@@ -149,6 +149,15 @@ export class EpochManager {
   protected renewalRetryTimer: ReturnType<typeof setTimeout> | null = null
   protected renewalRetryAttempt = 0
   protected epochTransitionTimer: ReturnType<typeof setTimeout> | null = null
+  /**
+   * Bumped by `stop()`, `reset()` and `initialize()`. Async work and timer
+   * callbacks capture it when they start and do nothing if it has changed,
+   * so a fetch or callback that settles after a stop cannot re-arm timers.
+   */
+  protected generation = 0
+  /** Order of refreshes started, so an older fetch cannot overwrite a newer one. */
+  protected refreshSequence = 0
+  protected appliedRefreshSequence = 0
 
   async initialize({
     fetchEpoch,
@@ -166,6 +175,10 @@ export class EpochManager {
     epochTransitionBufferMs = 2_000,
     nowMs = () => Date.now(),
   }: EpochManagerInitializeOptions): Promise<EpochState> {
+    // Timers from a previous configuration must not fire while the new one is
+    // still fetching its first state.
+    this.clearTimers()
+    this.generation += 1
     this.config = {
       fetchEpoch,
       epochsFromCurrent: toNonNegativeInt(epochsFromCurrent, 0),
@@ -229,11 +242,13 @@ export class EpochManager {
   /** Stops active timers but preserves current config/state. */
   stop(): void {
     this.clearTimers()
+    this.generation += 1
   }
 
   /** Full teardown: clears timers and drops config/state. */
   reset(): void {
     this.clearTimers()
+    this.generation += 1
     this.state = null
     this.config = null
   }
@@ -285,6 +300,7 @@ export class EpochManager {
     state: EpochState,
   ): Promise<void> {
     const { config } = this.requireInitialized()
+    const generation = this.generation
 
     try {
       await callback({
@@ -292,12 +308,12 @@ export class EpochManager {
         emittedAtMs: config.nowMs(),
         epoch: state,
       })
-      if (this.config !== config) {
+      if (this.config !== config || this.generation !== generation) {
         return
       }
       this.clearRenewalRetryTimer()
     } catch (error) {
-      if (this.config !== config) {
+      if (this.config !== config || this.generation !== generation) {
         return
       }
       this.reportError(error, 'renewal-callback', {
@@ -320,9 +336,28 @@ export class EpochManager {
     }
 
     const delayMs = this.getRenewalRetryDelayMs(this.renewalRetryAttempt)
+    const retryAtMs = config.nowMs() + delayMs
+    if (retryAtMs >= state.maxEpochTimestampMs) {
+      config.onWarning?.(
+        'skip renewal callback retry that would fire after maxEpoch',
+        { currentEpoch: state.currentEpoch, maxEpoch: state.numericMaxEpoch },
+      )
+      return
+    }
     this.renewalRetryAttempt += 1
-    this.startTimerAt(config.nowMs() + delayMs, 'renewalRetryTimer', () => {
-      void this.notifyRenewalDue(callback, this.getState())
+    this.startTimerAt(retryAtMs, 'renewalRetryTimer', () => {
+      const current = this.getState()
+      if (current.msUntilMaxEpoch <= 0) {
+        config.onWarning?.(
+          'skip renewal callback retry after maxEpoch elapsed',
+          {
+            currentEpoch: current.currentEpoch,
+            maxEpoch: current.numericMaxEpoch,
+          },
+        )
+        return
+      }
+      void this.notifyRenewalDue(callback, current)
     })
   }
 
@@ -345,13 +380,24 @@ export class EpochManager {
     onFire: () => void,
   ): void {
     const { config } = this.requireInitialized()
+    const generation = this.generation
+
+    // Re-arming a key must cancel the timer it held; overwriting the handle
+    // would orphan that timer, which could then fire after stop() or reset().
+    const existing = this[timerKey]
+    if (existing !== null) {
+      clearTimeout(existing)
+      this[timerKey] = null
+    }
 
     const tick = () => {
+      if (this.generation !== generation) return
       const remaining = targetMs - config.nowMs()
       if (remaining <= MAX_TIMEOUT_DELAY_MS) {
         this[timerKey] = setTimeout(
           () => {
             this[timerKey] = null
+            if (this.generation !== generation) return
             onFire()
           },
           Math.max(0, remaining),
@@ -427,7 +473,9 @@ export class EpochManager {
     }
 
     const config = this.config
-    const previousState = this.state
+    const generation = this.generation
+    this.refreshSequence += 1
+    const sequence = this.refreshSequence
 
     const info = await config.fetchEpoch()
     const updatedState = computeEpochState(info, {
@@ -444,9 +492,15 @@ export class EpochManager {
     // If reset() or a newer initialize() replaced the config while the fetch
     // was in flight, that configuration now owns state and timers — return
     // the computed snapshot without applying anything.
-    if (this.config !== config) {
+    if (this.config !== config || this.generation !== generation) {
       return updatedState
     }
+    // A newer refresh already applied its (fresher) result.
+    if (sequence < this.appliedRefreshSequence) {
+      return this.state ?? updatedState
+    }
+    this.appliedRefreshSequence = sequence
+    const previousState = this.state
 
     this.state = updatedState
     this.scheduleRenewalTimer()

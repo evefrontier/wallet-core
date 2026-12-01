@@ -95,6 +95,11 @@ export function computeEpochState(
   if (!Number.isFinite(nowMs)) {
     throw new Error('computeEpochState requires a finite nowMs timestamp')
   }
+  if (!Number.isFinite(epochDurationMs) || epochDurationMs <= 0) {
+    throw new Error(
+      `computeEpochState requires a positive epochDurationMs, got ${epochDurationMs}`,
+    )
+  }
 
   const renewBeforeMs =
     options.renewBeforeMs != null && Number.isFinite(options.renewBeforeMs)

@@ -199,9 +199,11 @@ describe('EpochManager', () => {
     })
 
     await vi.advanceTimersByTimeAsync(1_800)
-    expect(onRenewalDue).toHaveBeenCalledTimes(3)
+    // Renewal at 800ms fails, the retry at 900ms fails, and the next retry
+    // (1000ms) would land on maxEpoch, so it is never scheduled.
+    expect(onRenewalDue).toHaveBeenCalledTimes(2)
     expect(onWarning).toHaveBeenCalledExactlyOnceWith(
-      'skip renewal callback retry after maxEpoch elapsed',
+      'skip renewal callback retry that would fire after maxEpoch',
       { currentEpoch: 100, maxEpoch: 100 },
     )
     manager.reset()
@@ -580,6 +582,141 @@ describe('EpochManager', () => {
     const renewed = await manager.afterRenewal({ epochsFromCurrent: 2 })
 
     expect(renewed.numericMaxEpoch).toBe(102)
+    manager.reset()
+  })
+
+  describe('stop, reset and reinitialize while work is in flight', () => {
+    function deferredFetch() {
+      const resolvers: Array<(info: ChainEpochInfo) => void> = []
+      const fetchEpoch = vi.fn().mockImplementation(
+        () =>
+          new Promise<ChainEpochInfo>((resolve) => {
+            resolvers.push(resolve)
+          }),
+      )
+      return { fetchEpoch, resolvers }
+    }
+
+    it('should not re-arm timers when stop() lands during a refresh', async () => {
+      const manager = new EpochManager()
+      const onRenewalDue = vi.fn()
+      const fetchEpoch = vi.fn().mockResolvedValue(chainInfo())
+      await manager.initialize({
+        fetchEpoch,
+        epochsFromCurrent: 0,
+        onRenewalDue,
+      })
+
+      let resolveFetch!: (info: ChainEpochInfo) => void
+      fetchEpoch.mockImplementationOnce(
+        () =>
+          new Promise<ChainEpochInfo>((resolve) => {
+            resolveFetch = resolve
+          }),
+      )
+      const refresh = manager.refresh()
+      manager.stop()
+      resolveFetch(chainInfo())
+      await refresh
+
+      await vi.advanceTimersByTimeAsync(DURATION * 3)
+      expect(onRenewalDue).not.toHaveBeenCalled()
+      manager.reset()
+    })
+
+    it('should not schedule a retry when a renewal callback fails after stop()', async () => {
+      const manager = new RetryTestEpochManager([100])
+      let rejectCallback!: (error: Error) => void
+      const onRenewalDue = vi.fn().mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectCallback = reject
+          }),
+      )
+      await manager.initialize({
+        fetchEpoch: vi
+          .fn()
+          .mockResolvedValue(chainInfo({ epochDurationMs: 10_000 })),
+        epochsFromCurrent: 0,
+        renewBeforeMs: 2_000,
+        renewJitterMs: 0,
+        onRenewalDue,
+        watchEpochTransitions: false,
+      })
+
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(onRenewalDue).toHaveBeenCalledOnce()
+      manager.stop()
+      rejectCallback(new Error('late failure'))
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(onRenewalDue).toHaveBeenCalledOnce()
+      manager.reset()
+    })
+
+    it('should clear the previous timers when initialize() is called again', async () => {
+      const manager = new EpochManager()
+      const firstRenewal = vi.fn()
+      await manager.initialize({
+        fetchEpoch: vi
+          .fn()
+          .mockResolvedValue(chainInfo({ epochDurationMs: 10_000 })),
+        epochsFromCurrent: 0,
+        renewBeforeMs: 2_000,
+        renewJitterMs: 0,
+        onRenewalDue: firstRenewal,
+        watchEpochTransitions: false,
+      })
+
+      const { fetchEpoch, resolvers } = deferredFetch()
+      const second = manager.initialize({
+        fetchEpoch,
+        epochsFromCurrent: 0,
+        watchEpochTransitions: false,
+      })
+      await vi.advanceTimersByTimeAsync(9_000)
+      expect(firstRenewal).not.toHaveBeenCalled()
+
+      resolvers[0]?.(chainInfo({ epochDurationMs: 10_000 }))
+      await second
+      manager.reset()
+    })
+
+    it('should not let an older refresh overwrite a newer one', async () => {
+      const manager = new EpochManager()
+      const fetchEpoch = vi.fn().mockResolvedValue(chainInfo())
+      await manager.initialize({
+        fetchEpoch,
+        epochsFromCurrent: 0,
+        watchEpochTransitions: false,
+      })
+
+      const { fetchEpoch: deferred, resolvers } = deferredFetch()
+      fetchEpoch.mockImplementation(deferred)
+      const older = manager.refresh()
+      const newer = manager.refresh()
+
+      resolvers[1]?.(chainInfo({ currentEpoch: 101 }))
+      await newer
+      resolvers[0]?.(chainInfo({ currentEpoch: 100 }))
+      await older
+
+      expect(manager.getState().currentEpoch).toBe(101)
+      manager.reset()
+    })
+  })
+
+  it('should reject a non-positive epoch duration', async () => {
+    const manager = new EpochManager()
+
+    await expect(
+      manager.initialize({
+        fetchEpoch: vi
+          .fn()
+          .mockResolvedValue(chainInfo({ epochDurationMs: 0 })),
+        epochsFromCurrent: 0,
+      }),
+    ).rejects.toThrow('epochDurationMs')
     manager.reset()
   })
 })
