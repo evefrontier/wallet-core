@@ -43,6 +43,9 @@ describe('decodeJwtPayload', () => {
     expect(() => decodeJwtPayload(tokenWithPayload(null))).toThrow(
       'Invalid JWT: payload is not a JSON object',
     )
+    expect(() => decodeJwtPayload(tokenWithPayload(['tenant']))).toThrow(
+      'Invalid JWT: payload is not a JSON object',
+    )
   })
 })
 
