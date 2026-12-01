@@ -284,6 +284,58 @@ describe('simulateTransactionOutcome', () => {
     ])
   })
 
+  it('treats a response without effects as unavailable, not as success', async () => {
+    const suiClient = makeSuiClient({
+      $kind: 'Transaction',
+      Transaction: { digest: 'd', balanceChanges: [], events: [] },
+    })
+
+    await expect(
+      simulateTransactionOutcome({
+        transactionBytes: new Uint8Array([1]),
+        sender: SENDER,
+        suiClient,
+        resolveCoinMetadata,
+      }),
+    ).rejects.toThrow('no effects')
+  })
+
+  it('labels an object wrapped into another object as wrapped', async () => {
+    const suiClient = makeSuiClient({
+      $kind: 'Transaction',
+      Transaction: {
+        digest: 'd',
+        effects: {
+          status: { success: true, error: null },
+          gasUsed: GAS_USED,
+          transactionDigest: 'd',
+          changedObjects: [
+            {
+              objectId: OBJ_A,
+              inputState: 'Exists',
+              inputOwner: { $kind: 'AddressOwner', AddressOwner: SENDER },
+              outputState: 'DoesNotExist',
+              outputOwner: null,
+              idOperation: 'None',
+            },
+          ],
+        },
+        objectTypes: {},
+        events: [],
+        balanceChanges: [],
+      },
+    })
+
+    const outcome = await simulateTransactionOutcome({
+      transactionBytes: new Uint8Array([1]),
+      sender: SENDER,
+      suiClient,
+      resolveCoinMetadata,
+    })
+
+    expect(outcome.changedObjects[0]?.kind).toBe('wrapped')
+  })
+
   it('returns an empty change set when nothing touches the sender', async () => {
     const suiClient = makeSuiClient({
       $kind: 'Transaction',

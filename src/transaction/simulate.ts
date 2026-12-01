@@ -92,6 +92,7 @@ export type ObjectChangeKind =
   | 'mutated'
   | 'deleted'
   | 'published'
+  | 'wrapped'
   | 'unknown'
 
 export type SimulatedObjectChange = {
@@ -185,6 +186,15 @@ function objectChangeKind(
   if (change.outputState === 'PackageWrite') return 'published'
   if (change.idOperation === 'Created') return 'created'
   if (change.outputState === 'ObjectWrite') return 'mutated'
+  // An existing object that leaves the store without being deleted has been
+  // wrapped inside another object: it is no longer directly owned by anyone.
+  if (
+    change.idOperation === 'None' &&
+    change.inputState === 'Exists' &&
+    change.outputState === 'DoesNotExist'
+  ) {
+    return 'wrapped'
+  }
   return 'unknown'
 }
 
@@ -471,12 +481,18 @@ export async function simulateTransactionOutcome({
     throw new Error(`Unrecognized simulation response: ${result.$kind}`)
   }
   const effects = inner.effects
-  const gas = buildGas(effects?.gasUsed)
-  const digest = effects?.transactionDigest ?? inner.digest ?? ''
+  // A response without effects says nothing about the outcome. Reporting it as
+  // a success with no balance changes would read as "nothing happens", so
+  // treat it as unavailable, like a transport failure.
+  if (!effects) {
+    throw new Error('Simulation response carried no effects')
+  }
+  const gas = buildGas(effects.gasUsed)
+  const digest = effects.transactionDigest ?? inner.digest ?? ''
   const changedObjects = buildChangedObjects(effects, inner.objectTypes)
   const events = buildEvents(inner.events)
 
-  if (effects?.status.success === false) {
+  if (effects.status.success === false) {
     return buildFailureSimulation({
       error: effects.status.error?.message ?? 'Transaction would fail',
       digest,
