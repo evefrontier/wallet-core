@@ -43,14 +43,18 @@ const FINDINGS = {
     detail:
       'This calls a Sui framework function that transfers, shares, or freezes objects or coins.',
   },
+  // Spending SUI or a coin balance is how ordinary purchases pay, so these
+  // are warnings: making them danger would train users to click through the
+  // acknowledgement. Danger comes from where value leaves the account
+  // (TransferObjects, asset-moving framework calls), which these feed into.
   spendsGasCoin: {
-    severity: 'danger',
+    severity: 'warning',
     title: 'Spends SUI from your gas coin',
     detail:
       'This takes SUI from the coin that pays for gas and passes it to other commands.',
   },
   spendsCoins: {
-    severity: 'danger',
+    severity: 'warning',
     title: 'Spends coins from your account',
     detail:
       'This withdraws a coin balance from your account when the transaction is built.',

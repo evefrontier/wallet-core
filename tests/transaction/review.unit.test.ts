@@ -251,11 +251,11 @@ describe('reviewTransaction', () => {
       title: 'Moves assets through Move code',
     })
     const SPENDS_GAS_COIN = expect.objectContaining({
-      severity: 'danger',
+      severity: 'warning',
       title: 'Spends SUI from your gas coin',
     })
     const SPENDS_COINS = expect.objectContaining({
-      severity: 'danger',
+      severity: 'warning',
       title: 'Spends coins from your account',
     })
 
@@ -349,6 +349,35 @@ describe('reviewTransaction', () => {
           ],
         }),
       ).toContainEqual(SPENDS_COINS)
+    })
+
+    it('does not require acknowledgement for a gas split paying a third-party Move call', () => {
+      const findings = reviewTransaction({
+        version: 2,
+        inputs: [{ $kind: 'Pure', Pure: { bytes: 'AA==' } }],
+        commands: [
+          {
+            $kind: 'SplitCoins',
+            SplitCoins: {
+              coin: { $kind: 'GasCoin', GasCoin: true },
+              amounts: [{ $kind: 'Input', Input: 0 }],
+            },
+          },
+          {
+            $kind: 'MoveCall',
+            MoveCall: {
+              package: '0xabc',
+              module: 'shop',
+              function: 'buy',
+              typeArguments: [],
+              arguments: [{ $kind: 'NestedResult', NestedResult: [0, 0] }],
+            },
+          },
+        ],
+      })
+
+      expect(findings).toContainEqual(SPENDS_GAS_COIN)
+      expect(requiresAcknowledgement(findings)).toBe(false)
     })
 
     it('keeps an ordinary third-party Move call a warning', () => {
