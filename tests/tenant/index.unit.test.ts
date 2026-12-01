@@ -16,11 +16,11 @@ import {
 // Type-origin package ids registered under the `@evefrontier/world-*-dev` MVR
 // names (testnet), i.e. what the embedded cache resolves to.
 const WORLD_CORE_DEV =
-  '0x0a4f1548929e834800da94990c419bc1ca63a836eeed517aada08788e2f00bca'
+  '0x8ab7d351118cf2c21db57dc4d10e397ba2e2d30d5d025f02cbe6817f2ae04092'
 const WORLD_CHARACTER_DEV =
-  '0x029e9cc9bdceb44ede8b3f848ddaae972f059641ededc5609255a04ea402ff17'
+  '0x014aad7698c478ad0d12a2126eebe2b298c5b115ab523db623c338b06e4056c0'
 const WORLD_GENERIC_MODULE_DEV =
-  '0x83e72009135503c350f723cbfedc19d13c0aa5366dfd56ab4b0f1eb6a49f7292'
+  '0x37eca21d60eb8dcd92856f05007372750965fd401498206b2a110569d2379339'
 
 // EVE token package ids (type-origin of `EVE::EVE`) registered under the
 // `@evefrontier/currency*` MVR names (testnet), i.e. what the embedded cache
@@ -83,6 +83,9 @@ describe('tenant', () => {
   describe('getWorldType', () => {
     it('resolves every key on the dev tier', () => {
       for (const key of WORLD_TYPE_KEYS) {
+        // world-power types are registered as a package on MVR but their
+        // type-origins are not yet published to the type registry.
+        if (key.startsWith('power::')) continue
         expect(getWorldType('dev', key)).toMatch(/^0x[0-9a-f]+::/)
       }
     })
@@ -104,16 +107,21 @@ describe('tenant', () => {
 
     it('resolves every package on the dev tier', () => {
       for (const pkg of WORLD_PACKAGES) {
+        // world-power types are not yet in the MVR type registry (see above).
+        if (pkg === 'power') continue
         expect(getWorldPackageId('dev', pkg)).toMatch(/^0x[0-9a-f]+$/)
       }
     })
   })
 
   describe('tenant world resolution', () => {
-    it('throws for a tier missing from the MVR cache', () => {
-      expect(() =>
+    it('resolves types for tiers now in the MVR cache', () => {
+      expect(
         getTenantWorldType(TenantId.TAUCETI, 'character::identity::Identity'),
-      ).toThrow(/MVR cache has no type-origin entry/)
+      ).toMatch(/^0x[0-9a-f]+::/)
+    })
+
+    it('throws for tiers not yet in the MVR cache', () => {
       expect(() =>
         getTenantWorldPackageId(TenantId.LIMINALITY, 'core'),
       ).toThrow(/@evefrontier\/world-core-ptu::object_registry::ObjectRegistry/)
