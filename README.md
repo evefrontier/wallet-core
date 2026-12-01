@@ -145,8 +145,10 @@ Signing a transaction can be done as follows
 
 ```ts
 const suiClient = getNewSuiGrpcClient() // returns a SuiGrpcClient
-const tx = Transaction.from(transaction as string)
-tx.setSenderIfNotSet(userAddress as string)
+const tx = Transaction.from(transactionForSigning) // from parseTransactionBytes
+// setSender, not setSenderIfNotSet: a dApp-chosen sender would make the user
+// the gas payer for someone else's transaction.
+tx.setSender(userAddress as string)
 const txBytes = await tx.build({ client: suiClient })
 const { signature, bytes } = await keypair.signTransaction(txBytes)
 ```
@@ -156,8 +158,8 @@ Signing and executing can be done as follows:
 ```ts
 const client = getNewSuiGrpcClient() // returns a SuiGrpcClient
 
-const tx = Transaction.from(transaction as string)
-tx.setSenderIfNotSet(userAddress as string)
+const tx = Transaction.from(transactionForSigning) // from parseTransactionBytes
+tx.setSender(userAddress as string)
 const txb = await tx.build({ client })
 const txResult = await client.core.signAndExecuteTransaction({
   transaction: txb,
