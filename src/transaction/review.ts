@@ -1,3 +1,4 @@
+import { normalizeSuiAddress } from '@mysten/sui/utils'
 import { isAddressAliasCall, isRecord } from '#src/address-alias'
 
 export type TransactionRiskSeverity = 'danger' | 'warning'
@@ -36,6 +37,24 @@ const FINDINGS = {
     title: 'Modifies address aliases',
     detail: 'This can add or remove address aliases for your account.',
   },
+  movesAssets: {
+    severity: 'danger',
+    title: 'Moves assets through Move code',
+    detail:
+      'This calls a Sui framework function that transfers, shares, or freezes objects or coins.',
+  },
+  spendsGasCoin: {
+    severity: 'danger',
+    title: 'Spends SUI from your gas coin',
+    detail:
+      'This takes SUI from the coin that pays for gas and passes it to other commands.',
+  },
+  spendsCoins: {
+    severity: 'danger',
+    title: 'Spends coins from your account',
+    detail:
+      'This withdraws a coin balance from your account when the transaction is built.',
+  },
   moveCall: {
     severity: 'warning',
     title: 'Calls Move code',
@@ -67,6 +86,24 @@ const COMMAND_RISK_RULES: Record<string, TransactionRiskFinding> = {
   movecall: FINDINGS.moveCall,
   makemovevec: FINDINGS.makeMoveVec,
 }
+
+const SUI_FRAMEWORK = normalizeSuiAddress('0x2')
+
+// Sui framework functions that move, share, or freeze the objects passed to
+// them. A plain MoveCall is only a warning, but these change who owns an
+// asset, so they are danger-class like a TransferObjects command.
+const ASSET_MOVING_FRAMEWORK_CALLS = new Set([
+  'transfer::transfer',
+  'transfer::public_transfer',
+  'transfer::share_object',
+  'transfer::public_share_object',
+  'transfer::freeze_object',
+  'transfer::public_freeze_object',
+  'transfer::party_transfer',
+  'transfer::public_party_transfer',
+  'pay::split_and_transfer',
+  'pay::join_vec_and_transfer',
+])
 
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -128,12 +165,69 @@ function getCommandNames(command: unknown): string[] {
   return [...names]
 }
 
+function getVariant(
+  command: Record<string, unknown>,
+  name: string,
+): Record<string, unknown> | undefined {
+  const camel = `${name[0]?.toLowerCase()}${name.slice(1)}`
+  const value = command[name] ?? command[camel]
+  return isRecord(value) ? value : undefined
+}
+
+function isGasCoinArgument(argument: unknown): boolean {
+  if (!isRecord(argument)) return false
+  return (
+    argument.GasCoin === true ||
+    argument.$kind === 'GasCoin' ||
+    argument.kind === 'GasCoin'
+  )
+}
+
+function isAssetMovingFrameworkCall(
+  moveCall: Record<string, unknown>,
+): boolean {
+  const { package: pkg, module, function: fn } = moveCall
+  if (typeof pkg !== 'string' || typeof module !== 'string') return false
+  if (typeof fn !== 'string') return false
+  return (
+    normalizeSuiAddress(pkg) === SUI_FRAMEWORK &&
+    ASSET_MOVING_FRAMEWORK_CALLS.has(`${module}::${fn}`)
+  )
+}
+
+// Findings a command's arguments imply, beyond its kind: framework calls that
+// move assets, and any use of the gas coin as a source of SUI.
+function reviewCommandArguments(command: unknown): TransactionRiskFinding[] {
+  if (!isRecord(command)) return []
+  const findings: TransactionRiskFinding[] = []
+
+  const moveCall = getVariant(command, 'MoveCall')
+  if (moveCall) {
+    if (isAssetMovingFrameworkCall(moveCall)) {
+      findings.push(FINDINGS.movesAssets)
+    }
+    const args = Array.isArray(moveCall.arguments) ? moveCall.arguments : []
+    if (args.some(isGasCoinArgument)) findings.push(FINDINGS.spendsGasCoin)
+  }
+
+  const splitCoins = getVariant(command, 'SplitCoins')
+  if (splitCoins && isGasCoinArgument(splitCoins.coin)) {
+    findings.push(FINDINGS.spendsGasCoin)
+  }
+
+  const intent = getVariant(command, '$Intent')
+  if (intent?.name === 'CoinWithBalance') findings.push(FINDINGS.spendsCoins)
+
+  return findings
+}
+
 function reviewCommands(commands: unknown[]): TransactionRiskFinding[] {
   return commands.flatMap((command) => {
     const findings = getCommandNames(command).flatMap((name) => {
       const finding = COMMAND_RISK_RULES[name]
       return finding ? [finding] : []
     })
+    findings.push(...reviewCommandArguments(command))
     if (isAddressAliasCall(command)) findings.push(FINDINGS.addressAlias)
     return findings
   })

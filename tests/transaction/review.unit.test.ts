@@ -245,6 +245,129 @@ describe('reviewTransaction', () => {
     })
   })
 
+  describe('asset-moving Move calls and gas-coin spends', () => {
+    const MOVES_ASSETS = expect.objectContaining({
+      severity: 'danger',
+      title: 'Moves assets through Move code',
+    })
+    const SPENDS_GAS_COIN = expect.objectContaining({
+      severity: 'danger',
+      title: 'Spends SUI from your gas coin',
+    })
+    const SPENDS_COINS = expect.objectContaining({
+      severity: 'danger',
+      title: 'Spends coins from your account',
+    })
+
+    it('flags a gas-coin split moved on by public_transfer (local-chain drain shape)', () => {
+      const findings = reviewTransaction({
+        version: 2,
+        inputs: [{ $kind: 'Pure', Pure: { bytes: 'AA==' } }],
+        commands: [
+          {
+            $kind: 'SplitCoins',
+            SplitCoins: {
+              coin: { $kind: 'GasCoin', GasCoin: true },
+              amounts: [{ $kind: 'Input', Input: 0 }],
+            },
+          },
+          {
+            $kind: 'MoveCall',
+            MoveCall: {
+              package: '0x2',
+              module: 'transfer',
+              function: 'public_transfer',
+              typeArguments: ['0x2::coin::Coin<0x2::sui::SUI>'],
+              arguments: [
+                { $kind: 'NestedResult', NestedResult: [0, 0] },
+                { $kind: 'Input', Input: 0 },
+              ],
+            },
+          },
+        ],
+      })
+
+      expect(findings).toEqual(
+        expect.arrayContaining([SPENDS_GAS_COIN, MOVES_ASSETS]),
+      )
+      expect(requiresAcknowledgement(findings)).toBe(true)
+    })
+
+    it.each([
+      ['transfer', 'public_transfer'],
+      ['transfer', 'transfer'],
+      ['transfer', 'public_share_object'],
+      ['transfer', 'public_freeze_object'],
+      ['pay', 'split_and_transfer'],
+      ['pay', 'join_vec_and_transfer'],
+    ])('flags 0x2::%s::%s as danger', (module, fn) => {
+      expect(
+        reviewTransaction({
+          commands: [
+            {
+              MoveCall: {
+                package: `0x${'0'.repeat(63)}2`,
+                module,
+                function: fn,
+              },
+            },
+          ],
+        }),
+      ).toContainEqual(MOVES_ASSETS)
+    })
+
+    it('flags the gas coin passed into a Move call', () => {
+      expect(
+        reviewTransaction({
+          commands: [
+            {
+              MoveCall: {
+                package: '0xabc',
+                module: 'shop',
+                function: 'buy',
+                arguments: [{ GasCoin: true }],
+              },
+            },
+          ],
+        }),
+      ).toContainEqual(SPENDS_GAS_COIN)
+    })
+
+    it('flags an unresolved CoinWithBalance intent', () => {
+      expect(
+        reviewTransaction({
+          version: 2,
+          commands: [
+            {
+              $kind: '$Intent',
+              $Intent: {
+                name: 'CoinWithBalance',
+                inputs: {},
+                data: { type: 'gas', balance: '5' },
+              },
+            },
+          ],
+        }),
+      ).toContainEqual(SPENDS_COINS)
+    })
+
+    it('keeps an ordinary third-party Move call a warning', () => {
+      const findings = reviewTransaction({
+        commands: [
+          {
+            MoveCall: {
+              package: '0xabc',
+              module: 'transfer',
+              function: 'public_transfer',
+              arguments: [{ Input: 0 }],
+            },
+          },
+        ],
+      })
+      expect(requiresAcknowledgement(findings)).toBe(false)
+    })
+  })
+
   it('supports command arrays nested under data', () => {
     expect(
       reviewTransaction({
