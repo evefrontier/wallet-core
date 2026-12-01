@@ -30,6 +30,16 @@ describe('validateNewAddressAlias', () => {
     ).toBeNull()
   })
 
+  it('should reject the owner address when the owner is given', () => {
+    expect(
+      validateNewAddressAlias({
+        addressAlias: OWNER_ADDRESS,
+        existing: [],
+        owner: OWNER_ADDRESS.toUpperCase().replace('0X', '0x'),
+      }),
+    ).toBe('Cannot register the owner address as its own alias')
+  })
+
   it('should reject an empty alias', () => {
     expect(validateNewAddressAlias({ addressAlias: '   ', existing: [] })).toBe(
       'Enter an address to add as an address alias',

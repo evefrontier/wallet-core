@@ -137,25 +137,51 @@ export interface RecoverPasskeyKeypairParams {
    * recovered via two signing ceremonies.
    */
   publicKey?: string
+  /**
+   * Skip checking a supplied `publicKey` against the credential. By default
+   * one signing ceremony confirms the passkey actually holds that key, so a
+   * stale or tampered stored key cannot produce a keypair that signs for the
+   * wrong address.
+   */
+  skipPublicKeyCheck?: boolean
+}
+
+/** A fresh random challenge for a recovery signing ceremony. */
+function randomRecoveryMessage(): Uint8Array {
+  const message = new Uint8Array(32)
+  globalThis.crypto.getRandomValues(message)
+  return message
 }
 
 /**
  * Rebuilds a `PasskeyKeypair` for a previously created passkey.
  *
- * When {@link RecoverPasskeyKeypairParams.publicKey} is provided the keypair is
- * constructed directly. Otherwise it is recovered by signing two messages and
- * cross-referencing the candidate public keys with `findCommonPublicKey` — this
- * prompts the authenticator twice.
+ * When {@link RecoverPasskeyKeypairParams.publicKey} is provided, one signing
+ * ceremony over a random challenge confirms the passkey holds that key (unless
+ * `skipPublicKeyCheck`), then the keypair is constructed directly. Otherwise it
+ * is recovered by signing two random challenges and cross-referencing the
+ * candidate public keys with `findCommonPublicKey`, which prompts the
+ * authenticator twice.
  */
 export async function recoverPasskeyKeypair({
   provider,
   publicKey,
+  skipPublicKeyCheck = false,
 }: RecoverPasskeyKeypairParams): Promise<PasskeyKeypair> {
   if (publicKey) {
+    if (!skipPublicKeyCheck) {
+      const candidates = await PasskeyKeypair.signAndRecover(
+        provider,
+        randomRecoveryMessage(),
+      )
+      if (!candidates.some((candidate) => candidate.toBase64() === publicKey)) {
+        throw new Error('The passkey does not hold the supplied public key')
+      }
+    }
     return new PasskeyKeypair(fromBase64(publicKey), provider)
   }
-  const message1 = new TextEncoder().encode('wallet-core passkey recovery 1')
-  const message2 = new TextEncoder().encode('wallet-core passkey recovery 2')
+  const message1 = randomRecoveryMessage()
+  const message2 = randomRecoveryMessage()
   const candidates1 = await PasskeyKeypair.signAndRecover(provider, message1)
   const candidates2 = await PasskeyKeypair.signAndRecover(provider, message2)
   const commonPk = findCommonPublicKey(candidates1, candidates2)

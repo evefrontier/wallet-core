@@ -79,6 +79,12 @@ export function hasEnforceableAlias(
  * The client is the authoritative source of truth; callers that sign
  * frequently should cache the result and refresh it after registering an
  * alias (see `createOnChainStatusResolver` in `./guarded-signer`).
+ *
+ * The result is only as trustworthy as the one fullnode `client` talks to: a
+ * stale or dishonest node can report aliases that do not exist and unblock
+ * signing. Use a fullnode you operate or trust, keep any cache short-lived,
+ * and re-check after alias changes (the satisfied state should be confirmed
+ * again after `remove`, since a cached "satisfied" would outlive it).
  */
 export async function checkAliasEnforcement(
   client: ClientWithCoreApi,
