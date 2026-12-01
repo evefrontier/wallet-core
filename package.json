@@ -156,7 +156,7 @@
     }
   },
   "patchedDependencies": {
-    "@mysten/mvr-static@0.4.17": "patches/@mysten%2Fmvr-static@0.4.17.patch",
+    "@mysten/mvr-static@0.4.38": "patches/@mysten%2Fmvr-static@0.4.38.patch",
     "typedoc@0.28.20": "patches/typedoc@0.28.20.patch"
   }
 }
