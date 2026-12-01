@@ -137,7 +137,9 @@ and computes its own address seed, so malformed fields can still fail during
 address-seed computation or later when they are used for signing.
 
 If no `partialZkLoginSignature` is stored, signing falls back to the underlying
-keypair or signer and returns a normal Sui signature.
+keypair or signer and returns a normal Sui signature. Call `requireZKProof()` on
+the signer to make signing throw in that case instead, and `hasZKProof()` to
+check which mode it is in.
 
 ### Signing a transaction
 

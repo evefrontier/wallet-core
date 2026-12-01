@@ -189,6 +189,18 @@ export type ZKProofHandling = {
    * @returns {string} the current address seed
    */
   getAddressSeed(): string
+
+  /** True when a partial zkLogin signature is stored, so signatures are zkLogin signatures. */
+  hasZKProof(): boolean
+
+  /**
+   * When `required` is true (the default for this call), signing throws while
+   * no partial zkLogin signature is stored instead of silently returning a
+   * plain signature from the ephemeral key. Use it wherever a plain signature
+   * would be a mistake (e.g. after a zkLogin session expired and its proof
+   * was cleared).
+   */
+  requireZKProof(required?: boolean): void
 }
 
 /**
@@ -220,6 +232,14 @@ export function withZKProofHandling<TBase extends Constructor<IntentSigner>>(
 
     getAddressSeed(): string {
       return this.zkProofHandler.getAddressSeed()
+    }
+
+    hasZKProof(): boolean {
+      return this.zkProofHandler.hasZKProof()
+    }
+
+    requireZKProof(required = true): void {
+      this.zkProofHandler.requireZKProof(required)
     }
 
     /**
@@ -255,6 +275,20 @@ export class ZKProofHandler {
   }
   // runtime state members
   #addressSeed: string = ''
+  #requireProof = false
+
+  /** True when a partial zkLogin signature is stored. */
+  hasZKProof(): boolean {
+    return this.#data.partialZkLoginSignature !== undefined
+  }
+
+  /**
+   * Makes {@link processSignature} throw while no partial zkLogin signature is
+   * stored, instead of returning the plain signature unchanged.
+   */
+  requireZKProof(required = true): void {
+    this.#requireProof = required
+  }
 
   /**
    * Returns a copy of the zk proof data currently in use.
@@ -296,7 +330,14 @@ export class ZKProofHandler {
    *
    * `skipValidation` skips only those explicit checks. The data is still cloned
    * and used to compute the address seed, so malformed values can still throw
-   * here or later when signing.
+   * here or later when signing. A throw leaves the previous proof data and
+   * address seed in place.
+   *
+   * Validation is shape-only: nothing here ties the proof to this signer's
+   * ephemeral key, to the JWT it came from, or to the current epoch. A proof
+   * for another key, or one whose `maxEpoch` has passed, is accepted and only
+   * fails when the network verifies the signature. Callers that can should
+   * check `maxEpoch` against the current epoch before applying.
    *
    * @param zkpd {ZKProofData} Proof data to apply to the handler.
    * @param options Optional object. Set `skipValidation` to skip wallet-core's explicit validation checks.
@@ -339,23 +380,26 @@ export class ZKProofHandler {
       throwIfNotStringOrEmpty(zkpd.keyClaimValue, 'keyClaimValue')
       throwIfNotStringOrEmpty(zkpd.aud, 'aud')
     }
-    this.#data = cloneZKProofData(zkpd)
-    this.setAddressSeed()
+    // Compute everything that can throw before touching handler state, so a
+    // failure leaves the previous proof data and address seed intact together.
+    const data = cloneZKProofData(zkpd)
+    const addressSeed = this.computeAddressSeed(data)
+    this.#data = data
+    this.#addressSeed = addressSeed
 
     return this.getProofData()
   }
 
   /**
-   * Sets the address seed by calling genAddressSeed with the current salt and
-   * JWT key claim data.
-   * This is called when new proof data is applied.
+   * Computes the address seed by calling genAddressSeed with the salt and JWT
+   * key claim data from `data`. Pure: does not change handler state.
    */
-  protected setAddressSeed(): void {
-    this.#addressSeed = genAddressSeed(
-      BigInt(this.#data.userSalt as string),
-      this.#data.keyClaimName as string,
-      this.#data.keyClaimValue as string,
-      this.#data.aud as string,
+  protected computeAddressSeed(data: ZKProofData): string {
+    return genAddressSeed(
+      BigInt(data.userSalt as string),
+      data.keyClaimName as string,
+      data.keyClaimValue as string,
+      data.aud as string,
     ).toString()
   }
 
@@ -376,11 +420,17 @@ export class ZKProofHandler {
    * This can be seen in the keypair/signer tests where `parseZkLoginSignature` is used.
    *
    * If no partial zkLogin signature is stored, the original signature and bytes
-   * are returned unchanged.
+   * are returned unchanged, unless {@link requireZKProof} was set, in which
+   * case this throws.
    */
   processSignature(signatureWithBytes: SignatureWithBytes): SignatureWithBytes {
     const { signature, bytes } = signatureWithBytes
     if (this.#data.partialZkLoginSignature === undefined) {
+      if (this.#requireProof) {
+        throw new Error(
+          'No zkLogin proof is applied; refusing to return a plain signature',
+        )
+      }
       return { signature, bytes }
     }
     const zkSignature = getZkLoginSignature({

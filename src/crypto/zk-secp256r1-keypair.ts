@@ -10,7 +10,13 @@ const ZKSecp256r1KeypairBase = withZKProofHandling(Secp256r1Keypair)
  * This class keeps the same signing surface as `Secp256r1Keypair` and adds proof-aware behavior
  * through `applyZKProof`. Once you call `applyZKProof` with your ZK Login proof data, subsequent
  * calls to `signWithIntent`, `signTransaction`, and `signPersonalMessage` will produce zkLogin signatures.
- * Without proof data applied, it behaves identically to the underlying Mysten Labs class.
+ * Without proof data applied, it behaves identically to the underlying Mysten Labs class
+ * (call `requireZKProof()` to make signing throw instead).
+ *
+ * `toSuiAddress()` and `getPublicKey()` always describe the ephemeral key, not
+ * the zkLogin address, even after a proof is applied. Set the zkLogin address
+ * as the transaction sender yourself; do not rely on helpers such as
+ * `signAndExecuteTransaction` that derive the sender from the signer.
  *
  * @example
  * ```ts

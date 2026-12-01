@@ -1,5 +1,21 @@
 // Minimal util functions to support testing
 
+import type { ZKEd25519Keypair, ZKEd25519KeypairData } from '#src/crypto'
+
+/**
+ * Exports a keypair's ephemeral secret key and zkLogin proof data, for tests
+ * of expired-session restore. Kept out of the production class so the secret
+ * key is not one method call away in shipped code.
+ */
+export function toZKEd25519KeypairData(
+  keypair: ZKEd25519Keypair,
+): ZKEd25519KeypairData {
+  return {
+    secretKey: keypair.getSecretKey(),
+    zkProofData: keypair.getProofData(),
+  }
+}
+
 // Like Uint8Array.fromBase64() but not requiring Baseline 2025
 export function Uint8ArrayFromBase64(base64: string): Uint8Array {
   const binaryString = atob(base64)
