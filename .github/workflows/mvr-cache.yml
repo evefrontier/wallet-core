@@ -51,6 +51,11 @@ jobs:
       - name: Format the regenerated cache
         run: bunx biome format --write src/tenant/mvr/mvrCache.generated.ts
 
+      # Independent of MVR's type registry: checks every cached type against the
+      # on-chain type-origin table of its package (public testnet GraphQL).
+      - name: Verify cached type origins against the chain
+        run: bun run scripts/verify-mvr-cache.ts
+
       - name: Fail on drift
         run: |
           if ! git diff --exit-code -- src/tenant/mvr/mvrCache.generated.ts; then
