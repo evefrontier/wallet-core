@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { requiresAcknowledgement, reviewTransaction } from '#src/transaction'
+import {
+  REVIEW_MISMATCH_PAYLOADS,
+  v1Transfer,
+  v2TransferWithKindDecoy,
+  v2TransferWithTypeDecoy,
+} from './review-mismatch-payloads'
+
+const UNVERIFIED = {
+  severity: 'danger',
+  title: 'Unverified transaction format',
+  detail: 'The transaction payload could not be decoded for review.',
+}
 
 describe('reviewTransaction', () => {
   it('flags high-risk programmable transaction commands', () => {
@@ -185,6 +197,52 @@ describe('reviewTransaction', () => {
         detail: 'The transaction payload could not be decoded for review.',
       },
     ])
+  })
+
+  describe('raw payloads that restore to a different transaction', () => {
+    it.each(Object.entries(REVIEW_MISMATCH_PAYLOADS))(
+      '%s requires acknowledgement',
+      (_name, payload) => {
+        expect(requiresAcknowledgement(reviewTransaction(payload))).toBe(true)
+      },
+    )
+
+    it('treats a v1 transactions array as unverified', () => {
+      expect(reviewTransaction(v1Transfer)).toEqual([UNVERIFIED])
+    })
+
+    it('treats an unknown version as unverified', () => {
+      expect(
+        reviewTransaction({ version: 3, commands: [], inputs: [] }),
+      ).toEqual([UNVERIFIED])
+    })
+
+    it('does not let a kind decoy hide the real command key', () => {
+      expect(reviewTransaction(v2TransferWithKindDecoy)).toContainEqual(
+        expect.objectContaining({ title: 'Transfers objects' }),
+      )
+    })
+
+    it('prefers $kind over a type decoy', () => {
+      expect(reviewTransaction(v2TransferWithTypeDecoy)).toContainEqual(
+        expect.objectContaining({ title: 'Transfers objects' }),
+      )
+    })
+
+    it('ignores a $kind that names a key the command does not have', () => {
+      expect(
+        reviewTransaction({
+          commands: [
+            {
+              $kind: 'MoveCall',
+              Publish: { modules: [], dependencies: [] },
+            },
+          ],
+        }),
+      ).toContainEqual(
+        expect.objectContaining({ title: 'Publishes Move code' }),
+      )
+    })
   })
 
   it('supports command arrays nested under data', () => {

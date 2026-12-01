@@ -102,29 +102,38 @@ function findTransactionArray(
   return undefined
 }
 
-function getCommandName(command: unknown): string | null {
-  if (typeof command === 'string') return normalizeKey(command)
-  if (!isRecord(command)) return null
+// Every risk-rule name a command could be read as. The SDK selects a command
+// by `$kind` (when it names a key the command actually has); without one, it
+// picks the real command key and drops anything else. A raw `kind`/`type`
+// field must therefore never hide a recognized command key: collect them all,
+// so a decoy can only add findings, never remove them.
+function getCommandNames(command: unknown): string[] {
+  if (typeof command === 'string') return [normalizeKey(command)]
+  if (!isRecord(command)) return []
 
-  const explicitKind =
-    typeof command.kind === 'string'
-      ? command.kind
-      : typeof command.type === 'string'
-        ? command.type
-        : null
-  if (explicitKind) return normalizeKey(explicitKind)
+  const sdkKind = command.$kind
+  if (typeof sdkKind === 'string' && sdkKind in command) {
+    return [normalizeKey(sdkKind)]
+  }
 
-  const commandKeys = Object.keys(command)
-    .map(normalizeKey)
-    .filter((key) => key in COMMAND_RISK_RULES)
-  return commandKeys[0] ?? null
+  const names = new Set<string>()
+  for (const field of ['kind', 'type'] as const) {
+    const value = command[field]
+    if (typeof value === 'string') names.add(normalizeKey(value))
+  }
+  for (const key of Object.keys(command)) {
+    const normalized = normalizeKey(key)
+    if (normalized in COMMAND_RISK_RULES) names.add(normalized)
+  }
+  return [...names]
 }
 
 function reviewCommands(commands: unknown[]): TransactionRiskFinding[] {
   return commands.flatMap((command) => {
-    const commandName = getCommandName(command)
-    const finding = commandName ? COMMAND_RISK_RULES[commandName] : undefined
-    const findings = finding ? [finding] : []
+    const findings = getCommandNames(command).flatMap((name) => {
+      const finding = COMMAND_RISK_RULES[name]
+      return finding ? [finding] : []
+    })
     if (isAddressAliasCall(command)) findings.push(FINDINGS.addressAlias)
     return findings
   })
@@ -143,10 +152,28 @@ function reviewInputs(inputs: unknown[]): TransactionRiskFinding[] {
   return inputs.some(hasSharedObjectInput) ? [FINDINGS.sharedObject] : []
 }
 
+function hasUnsupportedVersion(transaction: Record<string, unknown>): boolean {
+  const data = isRecord(transaction.data) ? transaction.data : undefined
+  return [transaction.version, data?.version].some(
+    (version) => version !== undefined && version !== 2,
+  )
+}
+
 export function reviewTransaction(
   transaction: unknown,
 ): TransactionRiskFinding[] {
   if (!isRecord(transaction)) return [FINDINGS.unverified]
+
+  // Only v2 transaction data is reviewed. A legacy v1 payload keeps its
+  // commands under `transactions`, which the SDK migrates on restore; reading
+  // it raw would miss every command. Callers should review the restored form
+  // from parseTransactionBytes instead.
+  if (
+    findTransactionArray(transaction, 'transactions') !== undefined ||
+    hasUnsupportedVersion(transaction)
+  ) {
+    return [FINDINGS.unverified]
+  }
 
   const commands = findTransactionArray(transaction, 'commands')
   const inputs = findTransactionArray(transaction, 'inputs')

@@ -1,7 +1,12 @@
 import { Transaction } from '@mysten/sui/transactions'
 import { toBase58, toBase64 } from '@mysten/sui/utils'
 import { describe, expect, it } from 'vitest'
-import { parseTransactionBytes } from '#src/transaction'
+import {
+  parseTransactionBytes,
+  requiresAcknowledgement,
+  reviewTransaction,
+} from '#src/transaction'
+import { REVIEW_MISMATCH_PAYLOADS } from './review-mismatch-payloads'
 
 const SENDER = `0x${'a'.repeat(64)}`
 const GAS_OBJECT = `0x${'b'.repeat(64)}`
@@ -20,6 +25,13 @@ async function buildTransactionBytesOffline(): Promise<Uint8Array> {
     },
   ])
   return tx.build()
+}
+
+/** A minimal valid v2 transaction as a plain JSON object. */
+function minimalTransactionJson(): Record<string, unknown> {
+  const tx = new Transaction()
+  tx.setSender(SENDER)
+  return JSON.parse(JSON.stringify(tx.getData()))
 }
 
 describe('parseTransactionBytes', () => {
@@ -100,21 +112,76 @@ describe('parseTransactionBytes', () => {
   })
 
   describe('object input', () => {
-    it('should serialize objects for display and signing without byte parsing', async () => {
-      const input = { version: 2, sender: SENDER }
+    it('should review and sign the SDK-restored form of the object', async () => {
+      const input = minimalTransactionJson()
+
+      const result = await parseTransactionBytes(input)
+      const restored = Transaction.from(JSON.stringify(input)).getData()
+
+      expect(result).toEqual({
+        displayValue: JSON.stringify(restored, null, 2),
+        reviewValue: restored,
+        transactionForSigning: JSON.stringify(restored),
+      })
+    })
+
+    it('should not offer signing for objects the SDK cannot restore', async () => {
+      const input = { kind: 'ProgrammableTransaction' }
 
       const result = await parseTransactionBytes(input)
 
       expect(result).toEqual({
         displayValue: JSON.stringify(input, null, 2),
         reviewValue: input,
-        transactionForSigning: JSON.stringify(input),
       })
+    })
+
+    it('should not offer signing for objects JSON cannot serialize', async () => {
+      const input = { version: 2, budget: 1n }
+
+      const result = await parseTransactionBytes(input)
+
+      expect(result.transactionForSigning).toBeUndefined()
+      expect(result.reviewValue).toBe(input)
     })
   })
 
+  describe('payloads that read differently raw and restored', () => {
+    for (const [name, payload] of Object.entries(REVIEW_MISMATCH_PAYLOADS)) {
+      for (const [form, input] of [
+        ['object', payload],
+        ['JSON string', JSON.stringify(payload)],
+      ] as const) {
+        it(`${name} (${form}) is reviewed as the transaction that will be signed`, async () => {
+          const { reviewValue, transactionForSigning } =
+            await parseTransactionBytes(input)
+
+          expect(transactionForSigning).toBeDefined()
+          expect(reviewValue).toMatchObject({ version: 2 })
+          expect(reviewValue).toEqual(
+            Transaction.from(transactionForSigning as string).getData(),
+          )
+          expect(requiresAcknowledgement(reviewTransaction(reviewValue))).toBe(
+            true,
+          )
+        })
+      }
+    }
+  })
+
   describe('plain strings', () => {
-    it('should keep JSON strings displayable and reviewable but not signable', async () => {
+    it('should make restorable transaction JSON strings signable', async () => {
+      const input = JSON.stringify(minimalTransactionJson())
+
+      const result = await parseTransactionBytes(`  ${input}\n`)
+
+      expect(result.transactionForSigning).toBe(
+        JSON.stringify(Transaction.from(input).getData()),
+      )
+      expect(result.reviewValue).toMatchObject({ version: 2, sender: SENDER })
+    })
+
+    it('should keep non-transaction JSON strings displayable and reviewable but not signable', async () => {
       const input = '{"kind":"ProgrammableTransaction"}'
 
       const result = await parseTransactionBytes(input)
