@@ -432,6 +432,32 @@ describe('fetchUnsignedAddressAliasTransaction', () => {
 describe('executeSponsoredTransaction', () => {
   const PARAMS = { preparationId: 'prep-1', userSignatureB64Bytes: 'c2ln' }
 
+  it('should reject a success response without a digest', async () => {
+    const { context } = contextWithResponse(
+      jsonResponse({ executionStatus: 'success' }),
+    )
+
+    await expect(
+      executeSponsoredTransaction(
+        { preparationId: 'prep-1', userSignatureB64Bytes: 'sig' },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_shape' })
+  })
+
+  it('should verify prepared bytes when an expected sender is set', async () => {
+    const { context } = contextWithResponse(
+      jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+    )
+
+    await expect(
+      fetchUnsignedSponsoredTransaction(INPUT, {
+        ...context,
+        expectedSender: `0x${'a'.repeat(64)}`,
+      }),
+    ).rejects.toMatchObject({ code: 'verification_failed' })
+  })
+
   it('should POST the signature to the execute endpoint and return the digest and status', async () => {
     const { context, fetchMock } = contextWithResponse(
       jsonResponse({ digest: '0xabc', executionStatus: 'success' }),

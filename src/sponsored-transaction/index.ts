@@ -60,4 +60,5 @@
  */
 export * from './actions'
 export * from './http'
+export * from './verify'
 export * from './wallet-standard-extension-method'
