@@ -1,4 +1,5 @@
 import { Transaction } from '@mysten/sui/transactions'
+import { toBase58 } from '@mysten/sui/utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AliasEnforcementStatus } from '#src/address-alias'
 import {
@@ -184,12 +185,50 @@ describe('createAliasEnforcedSigner - alias-setup exemption scope', () => {
     await expectEnforced()
   })
 
-  it('does not exempt an alias call whose gas another address pays', async () => {
+  it('exempts a sponsored alias call whose gas another address pays', async () => {
     stubDecodedTransaction({
       gasData: { owner: OTHER },
       commands: [aliasCall('enable')],
     })
-    await expectEnforced()
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(UNSATISFIED),
+    })
+    await expect(signer.signTransaction(BYTES)).resolves.toBeDefined()
+    expect(inner.signTransaction).toHaveBeenCalledOnce()
+  })
+
+  it('exempts real gateway-style sponsored alias add bytes', async () => {
+    const tx = new Transaction()
+    tx.setSender(OWNER)
+    tx.setGasOwner(OTHER)
+    tx.setGasPrice(1_000)
+    tx.setGasBudget(1_000_000)
+    const ref = (fill: string) => ({
+      objectId: `0x${fill.repeat(64)}`,
+      version: '1',
+      digest: toBase58(new Uint8Array(32).fill(1)),
+    })
+    tx.setGasPayment([ref('5')])
+    tx.moveCall({
+      target: '0x2::address_alias::add',
+      arguments: [
+        tx.objectRef(ref('d')),
+        tx.pure.address(`0x${'c'.repeat(64)}`),
+      ],
+    })
+    const bytes = await tx.build()
+
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(UNSATISFIED),
+    })
+    await expect(signer.signTransaction(bytes)).resolves.toBeDefined()
+    expect(inner.signTransaction).toHaveBeenCalledWith(bytes)
   })
 
   it('exempts enable sent and paid for by the owner', async () => {

@@ -85,26 +85,23 @@ export function createOnChainStatusResolver(
 /**
  * True when decoded transaction bytes are an alias-setup transaction for
  * `owner`: every command (at least one) is an `address_alias::enable` or
- * `address_alias::add` MoveCall, the sender is `owner`, and gas is paid by
- * `owner` (an unset gas owner defaults to the sender).
+ * `address_alias::add` MoveCall and the sender is `owner`.
  *
  * Requiring *every* command to qualify keeps a caller from bundling an alias
  * call with asset-moving commands to slip the whole PTB past enforcement.
  * Limiting the functions keeps `remove` (or any other function in the module)
- * from riding the exemption, and pinning sender and gas owner keeps the
- * exemption from signing someone else's transaction. The `enable`/`add`
- * transactions this library builds each contain a single qualifying MoveCall.
+ * from riding the exemption, and pinning the sender keeps the exemption from
+ * signing someone else's transaction. The gas owner is not checked: a
+ * different gas owner only means a sponsor pays, which is how gateway-prepared
+ * alias transactions work. The `enable`/`add` transactions this library builds
+ * each contain a single qualifying MoveCall.
  */
 function isAliasSetupTransaction(bytes: Uint8Array, owner: string): boolean {
   try {
-    const { commands, sender, gasData } = Transaction.from(bytes).getData()
-    const normalizedOwner = normalizeSuiAddress(owner)
-    const gasOwner = gasData?.owner ?? sender
+    const { commands, sender } = Transaction.from(bytes).getData()
     return (
       typeof sender === 'string' &&
-      normalizeSuiAddress(sender) === normalizedOwner &&
-      typeof gasOwner === 'string' &&
-      normalizeSuiAddress(gasOwner) === normalizedOwner &&
+      normalizeSuiAddress(sender) === normalizeSuiAddress(owner) &&
       commands.length > 0 &&
       commands.every(
         (command) =>
