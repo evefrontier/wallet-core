@@ -1,6 +1,8 @@
+import { normalizeSuiAddress } from '@mysten/sui/utils'
 import type { ApiTier } from '#src/jwt/api-context'
 import { getMvrCache } from './mvr/mvrCache.generated'
 import {
+  WORLD_PACKAGES,
   WORLD_TYPE_KEYS,
   type WorldPackage,
   type WorldTypeKey,
@@ -224,3 +226,26 @@ export const EVE_PACKAGE_ID_BY_TENANT = Object.fromEntries(
     ([id, config]) => [id, config.evePackageId],
   ),
 ) as Record<TenantId, string>
+
+/**
+ * Every package id the MVR cache knows for the tenant's world packages: each
+ * package's latest id plus the type-origin ids of its cached types,
+ * normalized and deduplicated. Empty when the tenant's tier is not in the
+ * cache. Used to pin which packages a gateway-built transaction may call.
+ * @category Utilities
+ */
+export const getTenantWorldPackageIds = (tenant: TenantId): string[] => {
+  const tier = TENANT_CONFIG[tenant].worldTier
+  const ids = new Set<string>()
+  for (const pkg of WORLD_PACKAGES) {
+    const name = worldMvrName(pkg, tier)
+    const latest = worldMvrCache.packages[name]
+    if (latest) ids.add(normalizeSuiAddress(latest))
+    for (const [fullName, tag] of Object.entries(worldMvrCache.types)) {
+      if (fullName.startsWith(`${name}::`)) {
+        ids.add(normalizeSuiAddress(packageIdOf(tag)))
+      }
+    }
+  }
+  return [...ids]
+}

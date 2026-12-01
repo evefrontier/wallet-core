@@ -5,6 +5,7 @@ import {
   SponsoredTransactionError,
   verifySponsoredTransactionBytes,
 } from '#src/sponsored-transaction'
+import { getTenantWorldPackageIds, TenantId } from '#src/tenant'
 
 const USER = `0x${'a'.repeat(64)}`
 const SPONSOR = `0x${'5'.repeat(64)}`
@@ -136,7 +137,7 @@ describe('verifySponsoredTransactionBytes', () => {
       () =>
         verifySponsoredTransactionBytes(bytes, {
           sender: USER,
-          expectation: { kind: 'entity-action' },
+          expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
         }),
       /sender/,
     )
@@ -149,7 +150,7 @@ describe('verifySponsoredTransactionBytes', () => {
       () =>
         verifySponsoredTransactionBytes(bytes, {
           sender: USER,
-          expectation: { kind: 'entity-action' },
+          expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
         }),
       /sponsor/,
     )
@@ -161,7 +162,7 @@ describe('verifySponsoredTransactionBytes', () => {
     expect(
       verifySponsoredTransactionBytes(bytes, {
         sender: USER,
-        expectation: { kind: 'entity-action' },
+        expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
       }),
     ).toEqual({ sender: USER, gasOwner: SPONSOR })
   })
@@ -176,10 +177,103 @@ describe('verifySponsoredTransactionBytes', () => {
       () =>
         verifySponsoredTransactionBytes(bytes, {
           sender: USER,
-          expectation: { kind: 'entity-action' },
+          expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
         }),
       /dangerous/,
     )
+  })
+
+  describe('entity-action package allowlist', () => {
+    const ATTACKER = `0x${'6'.repeat(64)}`
+
+    it('rejects a call into a package that is not a world package', async () => {
+      const bytes = await sponsoredBytes((tx) => {
+        tx.moveCall({
+          target: `${ATTACKER}::drain::take`,
+          arguments: [tx.objectRef(ref('9'))],
+        })
+      })
+
+      expectVerificationFailure(
+        () =>
+          verifySponsoredTransactionBytes(bytes, {
+            sender: USER,
+            expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
+          }),
+        /not a world package/,
+      )
+    })
+
+    it('rejects an asset-moving framework call even without a transfer command', async () => {
+      const bytes = await sponsoredBytes((tx) => {
+        entityCall(tx)
+        tx.moveCall({
+          target: '0x2::transfer::public_transfer',
+          typeArguments: [`${WORLD}::storage_unit::StorageUnit`],
+          arguments: [tx.objectRef(ref('9')), tx.pure.address(OTHER)],
+        })
+      })
+
+      expectVerificationFailure(
+        () =>
+          verifySponsoredTransactionBytes(bytes, {
+            sender: USER,
+            expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
+          }),
+        /not a world package/,
+      )
+    })
+
+    it('allows harmless framework calls alongside world calls', async () => {
+      const bytes = await sponsoredBytes((tx) => {
+        entityCall(tx)
+        tx.moveCall({
+          target: '0x2::object::id_from_address',
+          arguments: [tx.pure.address(OTHER)],
+        })
+      })
+
+      expect(() =>
+        verifySponsoredTransactionBytes(bytes, {
+          sender: USER,
+          expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
+        }),
+      ).not.toThrow()
+    })
+
+    it('accepts calls into a world package the MVR cache knows for the tenant', async () => {
+      const [worldPackage] = getTenantWorldPackageIds(TenantId.TAUCETI)
+      expect(worldPackage).toBeDefined()
+      const bytes = await sponsoredBytes((tx) => {
+        tx.moveCall({
+          target: `${worldPackage}::metadata::edit`,
+          arguments: [tx.objectRef(ref('f'))],
+        })
+      })
+
+      expect(() =>
+        verifySponsoredTransactionBytes(bytes, {
+          sender: USER,
+          expectation: { kind: 'entity-action', tenantId: TenantId.TAUCETI },
+        }),
+      ).not.toThrow()
+    })
+
+    it('fails closed when no world package ids are known', async () => {
+      const bytes = await sponsoredBytes(entityCall)
+
+      expectVerificationFailure(
+        () =>
+          verifySponsoredTransactionBytes(bytes, {
+            sender: USER,
+            expectation: {
+              kind: 'entity-action',
+              tenantId: TenantId.STILLNESS,
+            },
+          }),
+        /No world package ids/,
+      )
+    })
   })
 
   it('rejects undecodable bytes', () => {
@@ -187,7 +281,7 @@ describe('verifySponsoredTransactionBytes', () => {
       () =>
         verifySponsoredTransactionBytes('AAEC', {
           sender: USER,
-          expectation: { kind: 'entity-action' },
+          expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
         }),
       /decoded/,
     )

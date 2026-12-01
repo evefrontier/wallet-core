@@ -1,5 +1,6 @@
 import { isValidSuiAddress } from '@mysten/sui/utils'
 import { decodeEveClaims } from '#src/jwt'
+import { TenantId } from '#src/tenant'
 import {
   isNonEmptyString,
   isObjectRecord,
@@ -93,6 +94,29 @@ export interface SponsoredTransactionApiContext {
    * only.
    */
   expectedSender?: string
+  /**
+   * Extra world package ids entity actions may call, on top of those the MVR
+   * cache knows for the token's tenant. Needed for tenants whose tier the
+   * cache does not cover yet (uat, ptu, live); without any known ids, entity
+   * verification fails. Only used when `expectedSender` is set.
+   */
+  worldPackageIds?: readonly string[]
+}
+
+function entityExpectation(
+  context: SponsoredTransactionApiContext,
+): SponsoredTransactionExpectation {
+  const tenant = resolveTenant(context.getApiGatewayToken())
+  const tenantId = (Object.values(TenantId) as string[]).includes(tenant)
+    ? (tenant as TenantId)
+    : undefined
+  return {
+    kind: 'entity-action',
+    ...(tenantId !== undefined ? { tenantId } : {}),
+    ...(context.worldPackageIds !== undefined
+      ? { worldPackageIds: context.worldPackageIds }
+      : {}),
+  }
 }
 
 function verifyIfExpected(
@@ -287,7 +311,7 @@ export async function fetchUnsignedSponsoredTransaction(
       'Sponsored tx API',
     ),
     context,
-    { kind: 'entity-action' },
+    entityExpectation(context),
   )
 }
 

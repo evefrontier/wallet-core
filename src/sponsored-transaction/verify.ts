@@ -2,16 +2,29 @@ import { bcs } from '@mysten/sui/bcs'
 import { Transaction } from '@mysten/sui/transactions'
 import { normalizeSuiAddress, toBase64 } from '@mysten/sui/utils'
 import { isAddressAliasCall } from '#src/address-alias'
+import { getTenantWorldPackageIds, type TenantId } from '#src/tenant'
 import { requiresAcknowledgement, reviewTransaction } from '#src/transaction'
+import { isAssetMovingFrameworkCall } from '#src/transaction/review'
 import type { AddressAliasRequest } from './http'
 import { SponsoredTransactionError } from './http'
 
 const SUI_FRAMEWORK = normalizeSuiAddress('0x2')
+const FRAMEWORK_PACKAGES = new Set([normalizeSuiAddress('0x1'), SUI_FRAMEWORK])
 
 /** What a gateway-prepared transaction is expected to do. */
 export type SponsoredTransactionExpectation =
-  /** An entity action (`update-metadata`, `set-power-grid`). */
-  | { kind: 'entity-action' }
+  /**
+   * An entity action (`update-metadata`, `set-power-grid`). Every MoveCall
+   * must target one of the tenant's world packages: those the MVR cache
+   * knows for `tenantId` plus any in `worldPackageIds`. Pass
+   * `worldPackageIds` for tenants whose tier the cache does not cover yet;
+   * with no known ids, verification fails.
+   */
+  | {
+      kind: 'entity-action'
+      tenantId?: TenantId
+      worldPackageIds?: readonly string[]
+    }
   /** An address alias `enable` or `add` for the given request. */
   | { kind: 'address-alias'; request: AddressAliasRequest }
 
@@ -79,6 +92,48 @@ function verifyAliasTransaction(
   return normalizeSuiAddress(request.personalAccessKeyAddress)
 }
 
+function verifyEntityTransaction(
+  data: ReturnType<typeof decode>,
+  expectation: Extract<
+    SponsoredTransactionExpectation,
+    { kind: 'entity-action' }
+  >,
+): void {
+  const allowed = new Set(
+    [
+      ...(expectation.worldPackageIds ?? []),
+      ...(expectation.tenantId !== undefined
+        ? getTenantWorldPackageIds(expectation.tenantId)
+        : []),
+    ].map((id) => normalizeSuiAddress(id)),
+  )
+  if (allowed.size === 0) {
+    fail(
+      'No world package ids are known for this tenant; pass worldPackageIds to verify entity actions',
+    )
+  }
+
+  for (const command of data.commands) {
+    const moveCall = command.MoveCall
+    if (!moveCall) continue
+    const pkg = normalizeSuiAddress(moveCall.package)
+    if (allowed.has(pkg)) continue
+    const isSafeFrameworkCall =
+      FRAMEWORK_PACKAGES.has(pkg) &&
+      !isAddressAliasCall(command) &&
+      !isAssetMovingFrameworkCall(moveCall)
+    if (!isSafeFrameworkCall) {
+      fail(
+        `The sponsored entity transaction calls ${moveCall.package}::${moveCall.module}::${moveCall.function}, which is not a world package`,
+      )
+    }
+  }
+
+  if (requiresAcknowledgement(reviewTransaction(data))) {
+    fail('The sponsored entity transaction contains a dangerous command')
+  }
+}
+
 /**
  * Decodes gateway-prepared transaction bytes and checks they do what was
  * requested before the user signs them:
@@ -87,8 +142,10 @@ function verifyAliasTransaction(
  *   owns gas;
  * - an address alias transaction is a single `0x2::address_alias::enable` or
  *   `add` call, and `add` registers exactly the requested address;
- * - an entity action raises no danger-class finding from `reviewTransaction`
- *   (no transfers, publishes, alias changes or asset-moving framework calls).
+ * - an entity action calls only the tenant's world packages (plus harmless
+ *   `0x1`/`0x2` functions) and raises no danger-class finding from
+ *   `reviewTransaction` (no transfers, publishes, alias changes or
+ *   asset-moving framework calls).
  *
  * Returns the decoded sender, gas owner and (for `add`) alias address so the
  * wallet can show them. Throws `SponsoredTransactionError` with code
@@ -123,8 +180,6 @@ export function verifySponsoredTransactionBytes(
     }
   }
 
-  if (requiresAcknowledgement(reviewTransaction(data))) {
-    fail('The sponsored entity transaction contains a dangerous command')
-  }
+  verifyEntityTransaction(data, expectation)
   return { sender: data.sender, gasOwner }
 }
