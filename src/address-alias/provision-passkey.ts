@@ -146,6 +146,20 @@ export interface RecoverPasskeyKeypairParams {
   skipPublicKeyCheck?: boolean
 }
 
+/**
+ * Decodes a stored base64 public key, accepting URL-safe characters and
+ * missing padding so an equivalent encoding of the right key is not rejected.
+ */
+function decodeStoredPublicKey(publicKey: string): Uint8Array {
+  const standard = publicKey.trim().replace(/-/g, '+').replace(/_/g, '/')
+  const padded = standard.padEnd(Math.ceil(standard.length / 4) * 4, '=')
+  return fromBase64(padded)
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i])
+}
+
 /** A fresh random challenge for a recovery signing ceremony. */
 function randomRecoveryMessage(): Uint8Array {
   const message = new Uint8Array(32)
@@ -169,16 +183,21 @@ export async function recoverPasskeyKeypair({
   skipPublicKeyCheck = false,
 }: RecoverPasskeyKeypairParams): Promise<PasskeyKeypair> {
   if (publicKey) {
+    const publicKeyBytes = decodeStoredPublicKey(publicKey)
     if (!skipPublicKeyCheck) {
       const candidates = await PasskeyKeypair.signAndRecover(
         provider,
         randomRecoveryMessage(),
       )
-      if (!candidates.some((candidate) => candidate.toBase64() === publicKey)) {
+      if (
+        !candidates.some((candidate) =>
+          bytesEqual(candidate.toRawBytes(), publicKeyBytes),
+        )
+      ) {
         throw new Error('The passkey does not hold the supplied public key')
       }
     }
-    return new PasskeyKeypair(fromBase64(publicKey), provider)
+    return new PasskeyKeypair(publicKeyBytes, provider)
   }
   const message1 = randomRecoveryMessage()
   const message2 = randomRecoveryMessage()
