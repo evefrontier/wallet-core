@@ -192,6 +192,12 @@ export const TENANT_CONFIG: Record<TenantId, TenantConfig> = Object.fromEntries(
  * Resolve a world Move type to its fully-qualified, type-origin tag for a
  * tenant, e.g. `0x…::identity::Identity`. Throws if the tenant's tier is not in
  * the MVR cache.
+ *
+ * The embedded cache currently holds world registrations for the `dev` tier
+ * only, and no tenant runs on `dev`, so this throws for every tenant until the
+ * world packages are registered on MVR for their tiers and the cache is
+ * regenerated (`bun run gen:mvr`). It fails closed: callers get an error, never
+ * a wrong type. Use {@link getWorldType} with an explicit tier meanwhile.
  * @category Utilities
  */
 export const getTenantWorldType = (
@@ -201,7 +207,8 @@ export const getTenantWorldType = (
 
 /**
  * A world package's id (type-origin) for a tenant. Throws if the tenant's tier
- * is not in the MVR cache.
+ * is not in the MVR cache; see {@link getTenantWorldType} for which tiers the
+ * cache covers today.
  * @category Utilities
  */
 export const getTenantWorldPackageId = (
