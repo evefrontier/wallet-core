@@ -19,6 +19,7 @@ import type {
   Signer,
 } from '@mysten/sui/cryptography'
 import { Transaction } from '@mysten/sui/transactions'
+import { normalizeSuiAddress } from '@mysten/sui/utils'
 import {
   AliasEnforcementError,
   type AliasEnforcementStatus,
@@ -28,6 +29,10 @@ import { isAddressAliasCall } from './risk'
 
 /** Intent scope used when signing a transaction (vs. a personal message). */
 const TRANSACTION_DATA_INTENT: IntentScope = 'TransactionData'
+const PERSONAL_MESSAGE_INTENT: IntentScope = 'PersonalMessage'
+
+/** The only address-alias functions an alias-setup transaction may call. */
+const ALIAS_SETUP_FUNCTIONS = new Set(['enable', 'add'])
 
 /**
  * The signing surface the wrapper delegates to. The Mysten `Signer` base class
@@ -78,20 +83,34 @@ export function createOnChainStatusResolver(
 }
 
 /**
- * True when a decoded transaction consists solely of address-alias MoveCalls.
+ * True when decoded transaction bytes are an alias-setup transaction for
+ * `owner`: every command (at least one) is an `address_alias::enable` or
+ * `address_alias::add` MoveCall, the sender is `owner`, and gas is paid by
+ * `owner` (an unset gas owner defaults to the sender).
  *
- * The exemption requires *every* command to be an address-alias call (and at
- * least one to exist), not merely that one is present. This keeps a caller from
- * bundling an alias call together with asset-moving commands to slip the whole
- * PTB past enforcement. The `enable`/`add` transactions this library builds each
- * contain a single alias MoveCall, so they still qualify.
+ * Requiring *every* command to qualify keeps a caller from bundling an alias
+ * call with asset-moving commands to slip the whole PTB past enforcement.
+ * Limiting the functions keeps `remove` (or any other function in the module)
+ * from riding the exemption, and pinning sender and gas owner keeps the
+ * exemption from signing someone else's transaction. The `enable`/`add`
+ * transactions this library builds each contain a single qualifying MoveCall.
  */
-function isAliasSetupTransaction(bytes: Uint8Array): boolean {
+function isAliasSetupTransaction(bytes: Uint8Array, owner: string): boolean {
   try {
-    const { commands } = Transaction.from(bytes).getData()
+    const { commands, sender, gasData } = Transaction.from(bytes).getData()
+    const normalizedOwner = normalizeSuiAddress(owner)
+    const gasOwner = gasData?.owner ?? sender
     return (
+      typeof sender === 'string' &&
+      normalizeSuiAddress(sender) === normalizedOwner &&
+      typeof gasOwner === 'string' &&
+      normalizeSuiAddress(gasOwner) === normalizedOwner &&
       commands.length > 0 &&
-      commands.every((command) => isAddressAliasCall(command))
+      commands.every(
+        (command) =>
+          isAddressAliasCall(command) &&
+          ALIAS_SETUP_FUNCTIONS.has(command.MoveCall?.function ?? ''),
+      )
     )
   } catch {
     // Undecodable bytes are never treated as an alias-setup exemption.
@@ -131,24 +150,29 @@ export class AliasEnforcedSigner implements EnforceableSigner {
    * messages are never enforced in the first place.
    */
   #isAliasSetupBypass(bytes: Uint8Array): boolean {
-    return this.#allowAliasSetupBypass && isAliasSetupTransaction(bytes)
+    return (
+      this.#allowAliasSetupBypass && isAliasSetupTransaction(bytes, this.#owner)
+    )
   }
 
   /**
-   * Raw byte signing, below the intent layer. Deliberately unguarded: it has no
-   * intent to distinguish a transaction from a personal message, so enforcement
-   * cannot be applied here. Sign through `signTransaction`, `signWithIntent`, or
-   * `client.core.signAndExecuteTransaction` for the alias policy to take effect.
+   * Raw byte signing, below the intent layer. The bytes carry no intent, so
+   * they could be a transaction's intent digest; enforcement therefore always
+   * applies here, with no alias-setup exemption. Sign through
+   * `signTransaction` or `signWithIntent` to get the exemption and the
+   * personal-message pass-through.
    */
-  sign(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  async sign(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+    await this.#assertAllowed()
     return this.#signer.sign(bytes)
   }
 
   /**
    * Guards signing based on intent, then delegates to the inner signer.
-   * Transaction signing (`TransactionData`) bypasses enforcement for
-   * alias-setup calls (see `#isAliasSetupBypass`); personal messages
-   * are never enforced, since they don't move assets on-chain.
+   * Only an exact `PersonalMessage` intent skips enforcement, since personal
+   * messages don't move assets on-chain. `TransactionData` bypasses
+   * enforcement only for alias-setup transactions (see `#isAliasSetupBypass`);
+   * every other intent is enforced. A non-string intent is refused.
    *
    * Note: this does not act as a single chokepoint. Because the wrapper
    * delegates to the inner signer's own methods, `signTransaction` and
@@ -159,8 +183,12 @@ export class AliasEnforcedSigner implements EnforceableSigner {
     bytes: Uint8Array,
     intent: IntentScope,
   ): Promise<SignatureWithBytes> {
+    if (typeof intent !== 'string') {
+      throw new TypeError('signWithIntent requires an intent scope string')
+    }
     const bypass =
-      intent !== TRANSACTION_DATA_INTENT || this.#isAliasSetupBypass(bytes)
+      intent === PERSONAL_MESSAGE_INTENT ||
+      (intent === TRANSACTION_DATA_INTENT && this.#isAliasSetupBypass(bytes))
 
     if (!bypass) {
       await this.#assertAllowed()

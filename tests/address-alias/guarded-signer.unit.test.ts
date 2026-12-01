@@ -36,15 +36,37 @@ function stubDecodedModule(module: string) {
   stubDecodedModules(module)
 }
 
-/** Spies `Transaction.from` so decoding yields one MoveCall command per module. */
+/**
+ * Spies `Transaction.from` so decoding yields one MoveCall command per module,
+ * sent and paid for by OWNER. `address_alias` calls use the `add` function.
+ */
 function stubDecodedModules(...modules: string[]) {
+  stubDecodedTransaction({
+    commands: modules.map((module) => ({
+      MoveCall: {
+        package: '0x2',
+        module,
+        function: module === 'address_alias' ? 'add' : 'transfer',
+      },
+    })),
+  })
+}
+
+function stubDecodedTransaction(overrides: Record<string, unknown>) {
   vi.spyOn(Transaction, 'from').mockReturnValue({
     getData: () => ({
-      commands: modules.map((module) => ({
-        MoveCall: { package: '0x2', module },
-      })),
+      sender: OWNER,
+      gasData: { owner: null },
+      commands: [],
+      ...overrides,
     }),
   } as never)
+}
+
+const OTHER = `0x${'b'.repeat(64)}`
+
+function aliasCall(fn: string) {
+  return { MoveCall: { package: '0x2', module: 'address_alias', function: fn } }
 }
 
 afterEach(() => {
@@ -132,6 +154,112 @@ describe('createAliasEnforcedSigner - signTransaction', () => {
       AliasEnforcementError,
     )
     expect(inner.signTransaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('createAliasEnforcedSigner - alias-setup exemption scope', () => {
+  async function expectEnforced() {
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(UNSATISFIED),
+    })
+    await expect(signer.signTransaction(BYTES)).rejects.toBeInstanceOf(
+      AliasEnforcementError,
+    )
+    expect(inner.signTransaction).not.toHaveBeenCalled()
+  }
+
+  it('does not exempt address_alias functions other than enable and add', async () => {
+    for (const fn of ['remove', 'made_up']) {
+      stubDecodedTransaction({ commands: [aliasCall(fn)] })
+      await expectEnforced()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('does not exempt an alias call sent by another address', async () => {
+    stubDecodedTransaction({ sender: OTHER, commands: [aliasCall('add')] })
+    await expectEnforced()
+  })
+
+  it('does not exempt an alias call whose gas another address pays', async () => {
+    stubDecodedTransaction({
+      gasData: { owner: OTHER },
+      commands: [aliasCall('enable')],
+    })
+    await expectEnforced()
+  })
+
+  it('exempts enable sent and paid for by the owner', async () => {
+    stubDecodedTransaction({
+      gasData: { owner: OWNER },
+      commands: [aliasCall('enable')],
+    })
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(UNSATISFIED),
+    })
+    await expect(signer.signTransaction(BYTES)).resolves.toBeDefined()
+  })
+})
+
+describe('createAliasEnforcedSigner - raw sign and intent checks', () => {
+  it('enforces raw sign(), even for alias-setup bytes', async () => {
+    stubDecodedModule('address_alias')
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(UNSATISFIED),
+    })
+
+    await expect(signer.sign(BYTES)).rejects.toBeInstanceOf(
+      AliasEnforcementError,
+    )
+    expect(inner.sign).not.toHaveBeenCalled()
+  })
+
+  it('delegates raw sign() when satisfied', async () => {
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(SATISFIED),
+    })
+
+    await expect(signer.sign(BYTES)).resolves.toEqual(new Uint8Array([9]))
+  })
+
+  it('refuses a non-string intent', async () => {
+    stubDecodedModule('coin')
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(SATISFIED),
+    })
+
+    await expect(
+      signer.signWithIntent(BYTES, ['TransactionData'] as never),
+    ).rejects.toBeInstanceOf(TypeError)
+    expect(inner.signWithIntent).not.toHaveBeenCalled()
+  })
+
+  it('enforces intents other than PersonalMessage and TransactionData', async () => {
+    const inner = innerSigner()
+    const signer = createAliasEnforcedSigner({
+      signer: inner,
+      owner: OWNER,
+      resolveStatus: vi.fn().mockResolvedValue(UNSATISFIED),
+    })
+
+    await expect(
+      signer.signWithIntent(BYTES, 'TransactionEffects'),
+    ).rejects.toBeInstanceOf(AliasEnforcementError)
   })
 })
 
