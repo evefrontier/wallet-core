@@ -4,12 +4,21 @@ import { normalizeSuiAddress, toBase64 } from '@mysten/sui/utils'
 import { isAddressAliasCall } from '#src/address-alias'
 import { getTenantWorldPackageIds, type TenantId } from '#src/tenant'
 import { requiresAcknowledgement, reviewTransaction } from '#src/transaction'
-import { isAssetMovingFrameworkCall } from '#src/transaction/review'
 import type { AddressAliasRequest } from './http'
 import { SponsoredTransactionError } from './http'
 
 const SUI_FRAMEWORK = normalizeSuiAddress('0x2')
 const FRAMEWORK_PACKAGES = new Set([normalizeSuiAddress('0x1'), SUI_FRAMEWORK])
+
+/**
+ * `module::function` names in `0x1`/`0x2` that an entity action may call
+ * besides its world packages. An allow list, not a deny list: the framework
+ * has many functions that send assets away (`sui::transfer`,
+ * `coin::send_funds`, kiosk listings, ...), and a deny list misses some.
+ * Empty until a gateway-built entity transaction is seen to need one; add the
+ * exact function here when it does.
+ */
+const ENTITY_FRAMEWORK_CALL_ALLOWLIST: ReadonlySet<string> = new Set<string>()
 
 /** What a gateway-prepared transaction is expected to do. */
 export type SponsoredTransactionExpectation =
@@ -118,11 +127,12 @@ function verifyEntityTransaction(
     if (!moveCall) continue
     const pkg = normalizeSuiAddress(moveCall.package)
     if (allowed.has(pkg)) continue
-    const isSafeFrameworkCall =
+    const isAllowedFrameworkCall =
       FRAMEWORK_PACKAGES.has(pkg) &&
-      !isAddressAliasCall(command) &&
-      !isAssetMovingFrameworkCall(moveCall)
-    if (!isSafeFrameworkCall) {
+      ENTITY_FRAMEWORK_CALL_ALLOWLIST.has(
+        `${moveCall.module}::${moveCall.function}`,
+      )
+    if (!isAllowedFrameworkCall) {
       fail(
         `The sponsored entity transaction calls ${moveCall.package}::${moveCall.module}::${moveCall.function}, which is not a world package`,
       )
@@ -142,8 +152,9 @@ function verifyEntityTransaction(
  *   owns gas;
  * - an address alias transaction is a single `0x2::address_alias::enable` or
  *   `add` call, and `add` registers exactly the requested address;
- * - an entity action calls only the tenant's world packages (plus harmless
- *   `0x1`/`0x2` functions) and raises no danger-class finding from
+ * - an entity action calls only the tenant's world packages (plus any
+ *   allow-listed `0x1`/`0x2` functions, currently none) and raises no
+ *   danger-class finding from
  *   `reviewTransaction` (no transfers, publishes, alias changes or
  *   asset-moving framework calls).
  *

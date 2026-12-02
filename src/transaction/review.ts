@@ -187,12 +187,7 @@ function isGasCoinArgument(argument: unknown): boolean {
   )
 }
 
-/**
- * True for a MoveCall into a Sui framework function that transfers, shares or
- * freezes what it is given. Internal: shared with sponsored-transaction
- * verification, not part of the public entrypoint.
- */
-export function isAssetMovingFrameworkCall(
+function isAssetMovingFrameworkCall(
   moveCall: Record<string, unknown>,
 ): boolean {
   const { package: pkg, module, function: fn } = moveCall

@@ -224,22 +224,36 @@ describe('verifySponsoredTransactionBytes', () => {
       )
     })
 
-    it('allows harmless framework calls alongside world calls', async () => {
-      const bytes = await sponsoredBytes((tx) => {
-        entityCall(tx)
-        tx.moveCall({
-          target: '0x2::object::id_from_address',
-          arguments: [tx.pure.address(OTHER)],
+    it.each([
+      ['0x2::sui::transfer', [OTHER]],
+      ['0x2::coin::send_funds', [OTHER]],
+      ['0x2::kiosk::list', []],
+      ['0x2::package::make_immutable', []],
+      ['0x2::object::id_from_address', [OTHER]],
+    ])(
+      'rejects framework call %s alongside a world call',
+      async (target, addresses) => {
+        const bytes = await sponsoredBytes((tx) => {
+          entityCall(tx)
+          tx.moveCall({
+            target,
+            arguments: [
+              tx.objectRef(ref('9')),
+              ...addresses.map((address) => tx.pure.address(address)),
+            ],
+          })
         })
-      })
 
-      expect(() =>
-        verifySponsoredTransactionBytes(bytes, {
-          sender: USER,
-          expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
-        }),
-      ).not.toThrow()
-    })
+        expectVerificationFailure(
+          () =>
+            verifySponsoredTransactionBytes(bytes, {
+              sender: USER,
+              expectation: { kind: 'entity-action', worldPackageIds: [WORLD] },
+            }),
+          /not a world package/,
+        )
+      },
+    )
 
     it('accepts calls into a world package the MVR cache knows for the tenant', async () => {
       const [worldPackage] = getTenantWorldPackageIds(TenantId.TAUCETI)
