@@ -1,10 +1,14 @@
-import { Transaction } from '@mysten/sui/transactions'
-import { normalizeSuiAddress } from '@mysten/sui/utils'
+import {
+  DEFAULT_RESTRICTED_MOVE_CALLS,
+  Transaction,
+} from '@mysten/sui/transactions'
+import { normalizeSuiAddress, toBase58 } from '@mysten/sui/utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ADDRESS_ALIAS_STATE,
   addAddressAliasTx,
   addAddressAliasTxBytes,
+  addressAliasRestrictedMoveCalls,
   DEFAULT_ADDRESS_ALIAS_GAS_BUDGET,
   enableAddressAliasTx,
   executeAddressAliasTx,
@@ -86,13 +90,77 @@ describe('addAddressAliasTxBytes', () => {
     const build = vi
       .spyOn(Transaction.prototype, 'build')
       .mockResolvedValue(bytes)
-    const client = { core: {} }
+    const client = { core: { restrictedMoveCalls: ['0x2::address_alias'] } }
 
     await expect(
       addAddressAliasTxBytes(SENDER, ALIASES_OBJECT_ID, ALIAS, client as never),
     ).resolves.toEqual(bytes)
 
-    expect(build).toHaveBeenCalledWith({ client })
+    expect(build).toHaveBeenCalledWith({ client, restrictedMoveCalls: [] })
+  })
+})
+
+describe('addressAliasRestrictedMoveCalls', () => {
+  const clientWith = (restrictedMoveCalls: string[]) =>
+    ({ core: { restrictedMoveCalls } }) as never
+
+  it('lifts the SDK default restriction on 0x2::address_alias', () => {
+    expect(
+      addressAliasRestrictedMoveCalls(
+        clientWith([...DEFAULT_RESTRICTED_MOVE_CALLS]),
+      ),
+    ).toEqual([])
+  })
+
+  it("lifts it in every spelling, keeping the client's other entries", () => {
+    expect(
+      addressAliasRestrictedMoveCalls(
+        clientWith([
+          `${normalizeSuiAddress('0x2')}::address_alias`,
+          '0x2::address_alias::add',
+          '0x2::coin',
+          '0x2',
+          `0x${'e'.repeat(64)}::address_alias`,
+          '::address_alias',
+        ]),
+      ),
+    ).toEqual([
+      '0x2::coin',
+      '0x2',
+      `0x${'e'.repeat(64)}::address_alias`,
+      '::address_alias',
+    ])
+  })
+
+  it('starts from the SDK default without a client', () => {
+    expect(addressAliasRestrictedMoveCalls()).toEqual(
+      DEFAULT_RESTRICTED_MOVE_CALLS.filter((e) => e !== '0x2::address_alias'),
+    )
+  })
+
+  it('lets a real alias transaction build', async () => {
+    const tx = new Transaction()
+    tx.setSender(SENDER)
+    tx.setGasOwner(SENDER)
+    tx.setGasPrice(1_000)
+    tx.setGasBudget(1_000_000)
+    const ref = (fill: string) => ({
+      objectId: `0x${fill.repeat(64)}`,
+      version: '1',
+      digest: toBase58(new Uint8Array(32).fill(1)),
+    })
+    tx.setGasPayment([ref('5')])
+    tx.moveCall({
+      target: '0x2::address_alias::add',
+      arguments: [tx.objectRef(ref('d')), tx.pure.address(ALIAS)],
+    })
+
+    await expect(tx.build()).rejects.toThrow(/restricted Move calls/)
+    await expect(
+      tx.build({
+        restrictedMoveCalls: addressAliasRestrictedMoveCalls(),
+      }),
+    ).resolves.toBeInstanceOf(Uint8Array)
   })
 })
 

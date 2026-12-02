@@ -23,7 +23,10 @@
  * - `getAddressAliases`, a point read of the owner's `AddressAliases` object by
  *   its derived id (`addressAliasesObjectId`)
  * - transaction builders for `enable`, `add`, and `remove`, plus
- *   `executeAddressAliasTx` to sign and execute them
+ *   `executeAddressAliasTx` to sign and execute them. The `*TxBytes` builders
+ *   allow the `0x2::address_alias` calls that `@mysten/sui` 3 restricts by
+ *   default; to build an `*AddressAliasTx` yourself, pass
+ *   `restrictedMoveCalls: addressAliasRestrictedMoveCalls(client)` to `build`
  * - `validateNewAddressAlias` / `validateExistingAddressAlias` input checks
  * - `isAddressAliasCall`, for wallet approval flows that flag alias
  *   transactions
@@ -151,6 +154,7 @@ export { isAddressAliasCall, isRecord } from './risk'
 export {
   addAddressAliasTx,
   addAddressAliasTxBytes,
+  addressAliasRestrictedMoveCalls,
   type ExecuteAddressAliasTransactionParams,
   enableAddressAliasTx,
   enableAddressAliasTxBytes,

@@ -81,7 +81,7 @@
   ],
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
-    "@mysten/mvr-static": "0.4.38",
+    "@mysten/mvr-static": "0.4.40",
     "@vitest/browser-playwright": "^5.1.0",
     "@vitest/coverage-v8": "^5.1.0",
     "husky": "^9.1.7",
@@ -126,15 +126,15 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@mysten/sui": "^2.33.1",
-    "@mysten/webcrypto-signer": "^0.2.38",
-    "@mysten/wallet-standard": "^0.21.38",
+    "@mysten/sui": "^3.0.1",
+    "@mysten/webcrypto-signer": "^0.3.1",
+    "@mysten/wallet-standard": "^0.22.1",
     "@scure/bip39": "^2.4.0"
   },
   "peerDependencies": {
     "@ledgerhq/hw-transport-webhid": "^6.0.0",
     "@mysten/ledgerjs-hw-app-sui": "^0.9.1",
-    "@mysten/signers": "^1.1.18"
+    "@mysten/signers": "^2.0.1"
   },
   "peerDependenciesMeta": {
     "@ledgerhq/hw-transport-webhid": {
@@ -157,7 +157,7 @@
     }
   },
   "patchedDependencies": {
-    "@mysten/mvr-static@0.4.38": "patches/@mysten%2Fmvr-static@0.4.38.patch",
+    "@mysten/mvr-static@0.4.40": "patches/@mysten%2Fmvr-static@0.4.40.patch",
     "typedoc@0.28.20": "patches/typedoc@0.28.20.patch"
   }
 }

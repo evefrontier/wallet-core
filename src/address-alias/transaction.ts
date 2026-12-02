@@ -1,6 +1,9 @@
 import type { ClientWithCoreApi } from '@mysten/sui/client'
-import { Transaction } from '@mysten/sui/transactions'
-import { normalizeStructTag } from '@mysten/sui/utils'
+import {
+  DEFAULT_RESTRICTED_MOVE_CALLS,
+  Transaction,
+} from '@mysten/sui/transactions'
+import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils'
 import {
   ADDRESS_ALIAS_MODULE,
   ADDRESS_ALIAS_STATE,
@@ -52,11 +55,58 @@ function newAddressAliasTx(
   return tx
 }
 
+/** The package (normalized) and module of {@link ADDRESS_ALIAS_MODULE}. */
+const [aliasPackage = '', ALIAS_MODULE_NAME = ''] =
+  ADDRESS_ALIAS_MODULE.split('::')
+const ALIAS_PACKAGE = normalizeSuiAddress(aliasPackage)
+
+/**
+ * True for a `restrictedMoveCalls` entry naming the alias module or one of its
+ * functions (`0x2::address_alias` or `0x2::address_alias::add`, with the
+ * package in short or full form). An entry with an empty package is never one.
+ */
+function isAddressAliasEntry(entry: string): boolean {
+  const [pkg, module] = entry.split('::')
+  return (
+    pkg !== undefined &&
+    pkg !== '' &&
+    module === ALIAS_MODULE_NAME &&
+    normalizeSuiAddress(pkg) === ALIAS_PACKAGE
+  )
+}
+
+/**
+ * Restricted Move calls minus `0x2::address_alias`, to pass as
+ * `restrictedMoveCalls` when building an address alias transaction.
+ *
+ * From `@mysten/sui` 3, building a transaction that calls `0x2::address_alias`
+ * throws unless the caller opts in (it is in `DEFAULT_RESTRICTED_MOVE_CALLS`).
+ * The alias builders exist to make exactly those calls, so they lift that one
+ * restriction and keep every other entry.
+ *
+ * @param suiClient the client the transaction is built with; its
+ * `restrictedMoveCalls` are the starting list. Without one (an offline
+ * build), the SDK default is.
+ */
+export function addressAliasRestrictedMoveCalls(
+  suiClient?: ClientWithCoreApi,
+): string[] {
+  // `CoreClient` always sets it; a client that doesn't gets the SDK default.
+  const restricted: readonly string[] | undefined =
+    suiClient?.core.restrictedMoveCalls
+  return (restricted ?? DEFAULT_RESTRICTED_MOVE_CALLS).filter(
+    (entry) => !isAddressAliasEntry(entry),
+  )
+}
+
 async function buildAddressAliasTx(
   tx: Transaction,
   suiClient: ClientWithCoreApi,
 ): Promise<Uint8Array> {
-  const txb = await tx.build({ client: suiClient })
+  const txb = await tx.build({
+    client: suiClient,
+    restrictedMoveCalls: addressAliasRestrictedMoveCalls(suiClient),
+  })
   return new Uint8Array(txb)
 }
 

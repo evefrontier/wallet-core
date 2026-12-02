@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AliasEnforcementStatus } from '#src/address-alias'
 import {
   AliasEnforcementError,
+  addressAliasRestrictedMoveCalls,
   createAliasEnforcedSigner,
   createOnChainStatusResolver,
 } from '#src/address-alias'
@@ -219,7 +220,9 @@ describe('createAliasEnforcedSigner - alias-setup exemption scope', () => {
         tx.pure.address(`0x${'c'.repeat(64)}`),
       ],
     })
-    const bytes = await tx.build()
+    const bytes = await tx.build({
+      restrictedMoveCalls: addressAliasRestrictedMoveCalls(),
+    })
 
     const inner = innerSigner()
     const signer = createAliasEnforcedSigner({

@@ -29,9 +29,19 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      # vitest and its @vitest/* plugins must share a version, so update them
-      # together, majors included. Listed first because Dependabot assigns
-      # each update to the first group that matches.
+      # Groups of packages that must share a version, updated together with
+      # majors included. Listed first because Dependabot assigns each update
+      # to the first group that matches.
+      #
+      # The Sui SDK packages are released together and depend on each other
+      # (a new @mysten/sui major comes with new majors of the others), so
+      # updating one alone leaves two copies of @mysten/sui. A major update
+      # here is a breaking change for zk-signer, evevault and dapps, which
+      # need a new wallet-core release before they can move.
+      mysten:
+        patterns:
+          - '@mysten/*'
+      # vitest and its @vitest/* plugins.
       vitest:
         patterns:
           - 'vitest'
