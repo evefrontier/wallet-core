@@ -62,3 +62,14 @@ A pre-commit hook runs `bun run lint:fix` and `bun run test`; a pre-push hook ru
   `*.node.test.ts` for Node, `*.browser.test.ts` for browser/jsdom. Shared helpers go in `tests/`.
 - Cover edge cases and varied inputs, not just the happy path with default values.
 - New behavior must ship with tests; `bun run test` must pass before pushing.
+
+## Releasing
+
+Releases are cut by publishing a GitHub release; [release.yml](.github/workflows/release.yml) then lints, tests, builds and publishes to npm with provenance. The release tag must match the `version` in `package.json` (a leading `v` is allowed).
+
+| Version         | Pre-release box | Published to                 |
+| --------------- | --------------- | ---------------------------- |
+| `0.2.0`         | unchecked       | npmjs.com, dist-tag `latest` |
+| `0.2.1-alpha.1` | checked         | npmjs.com, dist-tag `alpha`  |
+
+Versions must be `X.Y.Z` or `X.Y.Z-(alpha|beta|rc).N`; the prerelease channel becomes the dist-tag. The workflow fails on any other format, or if the pre-release box disagrees with the version. Prereleases take the version of the stable release they lead up to: `0.2.1-alpha.1`, `0.2.1-alpha.2`, then `0.2.1`. Semver sorts `0.2.0-alpha.1` before `0.2.0`, so don't number alphas from a version that's already out.

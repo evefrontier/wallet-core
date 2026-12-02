@@ -18,11 +18,11 @@ import {
 // Type-origin package ids registered under the `@evefrontier/world-*-dev` MVR
 // names (testnet), i.e. what the embedded cache resolves to.
 const WORLD_CORE_DEV =
-  '0x8ab7d351118cf2c21db57dc4d10e397ba2e2d30d5d025f02cbe6817f2ae04092'
+  '0x211497dba39d5f9da5f727d42217d1a4a9410c4a7e1877bdb2d4341d32427801'
 const WORLD_CHARACTER_DEV =
-  '0x014aad7698c478ad0d12a2126eebe2b298c5b115ab523db623c338b06e4056c0'
+  '0xacb87bdf0fe857c8586db57893c7e3ecf474aba17db7a890e6ccb31a30e27e36'
 const WORLD_GENERIC_MODULE_DEV =
-  '0x37eca21d60eb8dcd92856f05007372750965fd401498206b2a110569d2379339'
+  '0x001d224e75b11d6a0b6002aabd044d6e71ea3b8a492865a7a2ba252a3b9f3432'
 
 // EVE token package ids (type-origin of `EVE::EVE`) registered under the
 // `@evefrontier/currency*` MVR names (testnet), i.e. what the embedded cache
