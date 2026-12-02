@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_TENANT,
   EVE_PACKAGE_ID_BY_TENANT,
+  getMvrCache,
   getTenantWorldPackageId,
+  getTenantWorldPackageIds,
   getTenantWorldType,
   getWorldPackageId,
   getWorldType,
@@ -111,6 +113,33 @@ describe('tenant', () => {
         if (pkg === 'power') continue
         expect(getWorldPackageId('dev', pkg)).toMatch(/^0x[0-9a-f]+$/)
       }
+    })
+  })
+
+  describe('getTenantWorldPackageIds', () => {
+    it('returns one latest id per cached world package, not older versions', () => {
+      const cache = getMvrCache('testnet') as {
+        packages: Record<string, string>
+        types: Record<string, string>
+      }
+      const isTestWorld = (name: string) =>
+        /^@evefrontier\/world-[a-z-]+-test(::|$)/.test(name)
+      const latest = Object.entries(cache.packages)
+        .filter(([name]) => isTestWorld(name))
+        .map(([, id]) => id)
+      const olderOrigins = Object.entries(cache.types)
+        .filter(([name]) => isTestWorld(name))
+        .map(([, tag]) => tag.slice(0, tag.indexOf('::')))
+        .filter((id) => !latest.includes(id))
+
+      const ids = getTenantWorldPackageIds(TenantId.TAUCETI)
+
+      expect(new Set(ids)).toEqual(new Set(latest))
+      for (const origin of olderOrigins) expect(ids).not.toContain(origin)
+    })
+
+    it('is empty for a tenant whose tier is not cached', () => {
+      expect(getTenantWorldPackageIds(TenantId.STILLNESS)).toEqual([])
     })
   })
 

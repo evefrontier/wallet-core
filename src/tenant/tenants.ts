@@ -232,24 +232,18 @@ export const EVE_PACKAGE_ID_BY_TENANT = Object.fromEntries(
 ) as Record<TenantId, string>
 
 /**
- * Every package id the MVR cache knows for the tenant's world packages: each
- * package's latest id plus the type-origin ids of its cached types,
- * normalized and deduplicated. Empty when the tenant's tier is not in the
- * cache. Used to pin which packages a gateway-built transaction may call.
+ * The latest package id of each of the tenant's world packages, as the MVR
+ * cache records it, normalized. Empty when the tenant's tier is not in the
+ * cache. Used to pin which packages a gateway-built transaction may call:
+ * only the latest version, since calling an older package version is safe
+ * only if the world contracts check versions. Type-origin ids (older
+ * versions) stay available through {@link getWorldType} for type checks.
  * @category Utilities
  */
 export const getTenantWorldPackageIds = (tenant: TenantId): string[] => {
   const tier = TENANT_CONFIG[tenant].worldTier
-  const ids = new Set<string>()
-  for (const pkg of WORLD_PACKAGES) {
-    const name = worldMvrName(pkg, tier)
-    const latest = worldMvrCache.packages[name]
-    if (latest) ids.add(normalizeSuiAddress(latest))
-    for (const [fullName, tag] of Object.entries(worldMvrCache.types)) {
-      if (fullName.startsWith(`${name}::`)) {
-        ids.add(normalizeSuiAddress(packageIdOf(tag)))
-      }
-    }
-  }
-  return [...ids]
+  return WORLD_PACKAGES.flatMap((pkg) => {
+    const latest = worldMvrCache.packages[worldMvrName(pkg, tier)]
+    return latest ? [normalizeSuiAddress(latest)] : []
+  })
 }
