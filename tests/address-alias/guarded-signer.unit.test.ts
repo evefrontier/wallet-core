@@ -219,7 +219,7 @@ describe('createAliasEnforcedSigner - alias-setup exemption scope', () => {
         tx.pure.address(`0x${'c'.repeat(64)}`),
       ],
     })
-    const bytes = await tx.build()
+    const bytes = await tx.build({ restrictedMoveCalls: [] })
 
     const inner = innerSigner()
     const signer = createAliasEnforcedSigner({

@@ -36,7 +36,7 @@ async function sponsoredBytes(
   tx.setGasBudget(1_000_000)
   tx.setGasPayment([ref('b')])
   build(tx)
-  return toBase64(await tx.build())
+  return toBase64(await tx.build({ restrictedMoveCalls: [] }))
 }
 
 const aliasAdd = (address: string) => (tx: Transaction) => {

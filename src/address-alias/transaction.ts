@@ -1,6 +1,9 @@
 import type { ClientWithCoreApi } from '@mysten/sui/client'
-import { Transaction } from '@mysten/sui/transactions'
-import { normalizeStructTag } from '@mysten/sui/utils'
+import {
+  DEFAULT_RESTRICTED_MOVE_CALLS,
+  Transaction,
+} from '@mysten/sui/transactions'
+import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils'
 import {
   ADDRESS_ALIAS_MODULE,
   ADDRESS_ALIAS_STATE,
@@ -52,11 +55,45 @@ function newAddressAliasTx(
   return tx
 }
 
+const [ALIAS_PACKAGE, ALIAS_MODULE_NAME] = ADDRESS_ALIAS_MODULE.split('::')
+
+/** True for a `restrictedMoveCalls` entry naming the alias module or one of its functions. */
+function isAddressAliasEntry(entry: string): boolean {
+  const [pkg, module] = entry.split('::')
+  return (
+    pkg !== undefined &&
+    module === ALIAS_MODULE_NAME &&
+    normalizeSuiAddress(pkg) === normalizeSuiAddress(ALIAS_PACKAGE ?? '')
+  )
+}
+
+/**
+ * The client's restricted Move calls, minus `0x2::address_alias`.
+ *
+ * From `@mysten/sui` 3, building a transaction that calls `0x2::address_alias`
+ * throws unless the caller opts in (it is in `DEFAULT_RESTRICTED_MOVE_CALLS`).
+ * These builders exist to make exactly those calls, so they lift that one
+ * restriction and keep every other entry the client sets.
+ */
+export function addressAliasRestrictedMoveCalls(
+  suiClient: ClientWithCoreApi,
+): string[] {
+  // `CoreClient` always sets it; a client that doesn't gets the SDK default.
+  const restricted: readonly string[] | undefined =
+    suiClient.core.restrictedMoveCalls
+  return (restricted ?? DEFAULT_RESTRICTED_MOVE_CALLS).filter(
+    (entry) => !isAddressAliasEntry(entry),
+  )
+}
+
 async function buildAddressAliasTx(
   tx: Transaction,
   suiClient: ClientWithCoreApi,
 ): Promise<Uint8Array> {
-  const txb = await tx.build({ client: suiClient })
+  const txb = await tx.build({
+    client: suiClient,
+    restrictedMoveCalls: addressAliasRestrictedMoveCalls(suiClient),
+  })
   return new Uint8Array(txb)
 }
 
