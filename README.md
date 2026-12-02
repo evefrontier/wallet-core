@@ -16,7 +16,7 @@ This package publishes ESM-only entrypoints and TypeScript declarations from `di
 
 ## Install
 
-Install from npm (when published):
+Install from npm:
 
 ```bash
 npm install @evefrontier/wallet-core
@@ -26,6 +26,14 @@ Or with bun:
 
 ```bash
 bun add @evefrontier/wallet-core
+```
+
+### Prereleases
+
+Alpha builds are published to npm under the `alpha` dist-tag. Version ranges like `^0.2.0` never resolve to them, so install one explicitly:
+
+```bash
+npm install @evefrontier/wallet-core@alpha
 ```
 
 ## API Surface
