@@ -94,8 +94,9 @@ const COMMAND_RISK_RULES: Record<string, TransactionRiskFinding> = {
 const SUI_FRAMEWORK = normalizeSuiAddress('0x2')
 
 // Sui framework functions that move, share, or freeze the objects passed to
-// them. A plain MoveCall is only a warning, but these change who owns an
-// asset, so they are danger-class like a TransferObjects command.
+// them, or send coins and balances to an address. A plain MoveCall is only a
+// warning, but these change who owns an asset, so they are danger-class like a
+// TransferObjects command.
 const ASSET_MOVING_FRAMEWORK_CALLS = new Set([
   'transfer::transfer',
   'transfer::public_transfer',
@@ -107,6 +108,9 @@ const ASSET_MOVING_FRAMEWORK_CALLS = new Set([
   'transfer::public_party_transfer',
   'pay::split_and_transfer',
   'pay::join_vec_and_transfer',
+  'sui::transfer',
+  'coin::send_funds',
+  'balance::send_funds',
 ])
 
 function normalizeKey(key: string): string {

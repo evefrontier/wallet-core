@@ -300,6 +300,9 @@ describe('reviewTransaction', () => {
       ['transfer', 'public_freeze_object'],
       ['pay', 'split_and_transfer'],
       ['pay', 'join_vec_and_transfer'],
+      ['sui', 'transfer'],
+      ['coin', 'send_funds'],
+      ['balance', 'send_funds'],
     ])('flags 0x2::%s::%s as danger', (module, fn) => {
       expect(
         reviewTransaction({
