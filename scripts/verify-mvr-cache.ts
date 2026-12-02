@@ -8,8 +8,10 @@
  *   `0x…::module::Type`) matches the package's on-chain type-origin table.
  *
  * Limitation: it trusts MVR's name → latest package id mapping (the cache's
- * `packages` block) and verifies everything derived from it. Run via
- * `bun run scripts/verify-mvr-cache.ts`; exits non-zero on any mismatch.
+ * `packages` block) and verifies everything derived from it. A package with no
+ * cached types can only be confirmed to be *a* Move package; those are
+ * reported as warnings. Run via `bun run scripts/verify-mvr-cache.ts`; exits
+ * non-zero on any mismatch. Transient endpoint failures are retried.
  */
 import { normalizeSuiAddress } from '@mysten/sui/utils'
 import { getMvrCache } from '../src/tenant/mvr/mvrCache.generated'
@@ -26,8 +28,24 @@ type TypeOrigin = { module: string; struct: string; definingId: string }
 
 const cache = getMvrCache('testnet') as Resolution
 
+const MAX_ATTEMPTS = 4
+
+/** Retries network errors, 429 and 5xx with exponential backoff (1s, 2s, 4s). */
+async function fetchWithRetry(init: RequestInit): Promise<Response> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(GRAPHQL_URL, init)
+      const retryable = response.status === 429 || response.status >= 500
+      if (!retryable || attempt === MAX_ATTEMPTS) return response
+    } catch (error) {
+      if (attempt === MAX_ATTEMPTS) throw error
+    }
+    await Bun.sleep(1_000 * 2 ** (attempt - 1))
+  }
+}
+
 async function fetchTypeOrigins(id: string): Promise<TypeOrigin[] | null> {
-  const response = await fetch(GRAPHQL_URL, {
+  const response = await fetchWithRetry({
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -90,6 +108,18 @@ for (const [fullName, tag] of Object.entries(cache.types)) {
     )
   }
   checked += 1
+}
+
+// Packages whose latest id no cached type ties to an on-chain type origin:
+// only confirmed to be a Move package, not that it is the right one.
+const typedNames = new Set(
+  Object.keys(cache.types).map((fullName) => fullName.split('::')[0]),
+)
+const untied = [...originsByName.keys()].filter((name) => !typedNames.has(name))
+for (const name of untied) {
+  const message = `${name}: no cached types, so ${cache.packages[name]} is only confirmed to be a Move package`
+  console.warn(`verify-mvr-cache: warning: ${message}`)
+  if (process.env.GITHUB_ACTIONS) console.log(`::warning::${message}`)
 }
 
 if (problems.length > 0) {
