@@ -162,6 +162,7 @@ export {
 export {
   type ValidateAddressAliasParams,
   type ValidateAddressAliasRemovalParams,
+  type ValidateNewAddressAliasParams,
   validateAddressAliasRemoval,
   validateExistingAddressAlias,
   validateNewAddressAlias,

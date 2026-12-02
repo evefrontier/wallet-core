@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { getEveCoinType } from '#src/eve-token'
+import { TenantId } from '#src/tenant'
 import {
   type CoinMetadataResolver,
   classifyBuildFailure,
@@ -118,6 +120,7 @@ describe('simulateTransactionOutcome', () => {
         description: 'EVE token',
         iconUrl: 'https://example.com/eve.svg',
         amount: '12.5',
+        known: false,
         isDebit: false,
       },
       {
@@ -127,6 +130,7 @@ describe('simulateTransactionOutcome', () => {
         description: 'Sui Native Token',
         iconUrl: null,
         amount: '0.0025',
+        known: true,
         isDebit: true,
       },
     ])
@@ -236,6 +240,102 @@ describe('simulateTransactionOutcome', () => {
     ).rejects.toThrow(/Unrecognized simulation response/)
   })
 
+  it('marks only pinned coin types as known, whatever symbol the resolver gives', async () => {
+    const stillnessEve = getEveCoinType(TenantId.STILLNESS)
+    const utopiaEve = getEveCoinType(TenantId.UTOPIA)
+    const suiClient = makeSuiClient({
+      $kind: 'Transaction',
+      Transaction: {
+        digest: 'd',
+        effects: {
+          status: { success: true, error: null },
+          gasUsed: GAS_USED,
+          transactionDigest: 'd',
+          changedObjects: [],
+        },
+        objectTypes: {},
+        events: [],
+        balanceChanges: [
+          { address: SENDER, coinType: stillnessEve, amount: '1' },
+          { address: SENDER, coinType: utopiaEve, amount: '2' },
+          { address: SENDER, coinType: EVE_COIN, amount: '3' },
+        ],
+      },
+    })
+
+    const outcome = await simulateTransactionOutcome({
+      transactionBytes: new Uint8Array([1]),
+      sender: SENDER,
+      suiClient,
+      resolveCoinMetadata,
+      tenantId: TenantId.STILLNESS,
+    })
+
+    expect(
+      outcome.balanceChanges.map(({ coinType, symbol, known }) => ({
+        coinType,
+        symbol,
+        known,
+      })),
+    ).toEqual([
+      { coinType: stillnessEve, symbol: 'EVE', known: true },
+      { coinType: utopiaEve, symbol: 'EVE', known: false },
+      { coinType: EVE_COIN, symbol: 'EVE', known: false },
+    ])
+  })
+
+  it('treats a response without effects as unavailable, not as success', async () => {
+    const suiClient = makeSuiClient({
+      $kind: 'Transaction',
+      Transaction: { digest: 'd', balanceChanges: [], events: [] },
+    })
+
+    await expect(
+      simulateTransactionOutcome({
+        transactionBytes: new Uint8Array([1]),
+        sender: SENDER,
+        suiClient,
+        resolveCoinMetadata,
+      }),
+    ).rejects.toThrow('no effects')
+  })
+
+  it('labels an object wrapped into another object as wrapped', async () => {
+    const suiClient = makeSuiClient({
+      $kind: 'Transaction',
+      Transaction: {
+        digest: 'd',
+        effects: {
+          status: { success: true, error: null },
+          gasUsed: GAS_USED,
+          transactionDigest: 'd',
+          changedObjects: [
+            {
+              objectId: OBJ_A,
+              inputState: 'Exists',
+              inputOwner: { $kind: 'AddressOwner', AddressOwner: SENDER },
+              outputState: 'DoesNotExist',
+              outputOwner: null,
+              idOperation: 'None',
+            },
+          ],
+        },
+        objectTypes: {},
+        events: [],
+        balanceChanges: [],
+      },
+    })
+
+    const outcome = await simulateTransactionOutcome({
+      transactionBytes: new Uint8Array([1]),
+      sender: SENDER,
+      suiClient,
+      resolveCoinMetadata,
+    })
+
+    expect(outcome.changedObjects[0]?.kind).toBe('wrapped')
+  })
+
   it('returns an empty change set when nothing touches the sender', async () => {
     const suiClient = makeSuiClient({
       $kind: 'Transaction',
@@ -288,6 +388,7 @@ describe('simulateTransactionOutcome', () => {
         symbol: 'EVE',
         name: undefined,
         amount: '1.5',
+        known: false,
         isDebit: false,
       },
     ])
@@ -323,6 +424,7 @@ describe('simulateTransactionOutcome', () => {
           coinType: EVE_COIN,
           symbol: 'EVE',
           amount: '1.5',
+          known: false,
           isDebit: false,
         },
       ])

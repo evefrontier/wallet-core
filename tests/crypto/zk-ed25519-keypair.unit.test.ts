@@ -8,7 +8,10 @@ import { parseZkLoginSignature } from '@mysten/sui/zklogin'
 import { describe, expect, it } from 'vitest'
 import { ZKEd25519Keypair } from '#src/crypto/zk-ed25519-keypair'
 import { zkpdBase } from '#tests/crypto/zk-proof-data'
-import { Uint8ArrayFromBase64 } from '#tests/test-utils/index'
+import {
+  toZKEd25519KeypairData,
+  Uint8ArrayFromBase64,
+} from '#tests/test-utils/index'
 
 describe('zk-ed25519-keypair (a Keypair/Signer that can ZK sign)', () => {
   it('should be constructable', async () => {
@@ -21,12 +24,51 @@ describe('zk-ed25519-keypair (a Keypair/Signer that can ZK sign)', () => {
       const sut = new ZKEd25519Keypair()
       expect(() => sut.applyZKProof(zkpdBase)).not.toThrow()
     })
+
+    it('should leave proof data and address seed unchanged when it throws', () => {
+      const sut = ZKEd25519Keypair.generate()
+      sut.applyZKProof(zkpdBase)
+      const before = { data: sut.getProofData(), seed: sut.getAddressSeed() }
+
+      expect(() =>
+        sut.applyZKProof(
+          { ...zkpdBase, userSalt: 'not a number' },
+          { skipValidation: true },
+        ),
+      ).toThrow()
+
+      expect(sut.getProofData()).toEqual(before.data)
+      expect(sut.getAddressSeed()).toBe(before.seed)
+    })
+  })
+
+  describe('requireZKProof', () => {
+    it('should throw instead of returning a plain signature without a proof', async () => {
+      const sut = ZKEd25519Keypair.generate()
+      expect(sut.hasZKProof()).toBe(false)
+      sut.requireZKProof()
+
+      await expect(
+        sut.signPersonalMessage(new Uint8Array([1])),
+      ).rejects.toThrow('No zkLogin proof')
+    })
+
+    it('should sign once a proof is applied', async () => {
+      const sut = ZKEd25519Keypair.generate()
+      sut.requireZKProof()
+      sut.applyZKProof(zkpdBase)
+
+      expect(sut.hasZKProof()).toBe(true)
+      await expect(
+        sut.signPersonalMessage(new Uint8Array([1])),
+      ).resolves.toBeDefined()
+    })
   })
 
   it('should to and from ZKEd25519KeypairData correctly', () => {
     const ref = ZKEd25519Keypair.generate()
     const refZkProofData = ref.applyZKProof(zkpdBase)
-    const keypairData = ref.toZKEd25519KeypairData()
+    const keypairData = toZKEd25519KeypairData(ref)
     const sut = ZKEd25519Keypair.fromZKEd25519KeypairData(keypairData)
     expect(sut).toBeInstanceOf(ZKEd25519Keypair)
     expect(sut.getSecretKey()).toBe(ref.getSecretKey())

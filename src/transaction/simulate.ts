@@ -5,7 +5,9 @@ import {
   parseStructTag,
   SUI_DECIMALS,
 } from '@mysten/sui/utils'
-import { SUI_COIN_TYPE } from '#src/coin-types'
+import { isSuiCoinType, SUI_COIN_TYPE } from '#src/coin-types'
+import { isEveCoinType } from '#src/eve-token'
+import type { TenantId } from '#src/tenant'
 import { formatByDecimals, formatMistToSui } from '#src/utils'
 
 // Fallback coin type for balance changes whose `coinType` comes back empty:
@@ -66,8 +68,16 @@ export type CoinMetadataResolver = (
 ) => Promise<CoinMetadata | null>
 
 export type SimulatedBalanceChange = {
+  /** The coin's full type: the only reliable identity of the coin. */
   coinType: string
+  /**
+   * Display symbol from the metadata resolver, or derived from the type. Any
+   * coin can claim any symbol (a fake coin can call itself "EVE"), so show
+   * `coinType`, or an "unverified" mark when `known` is false, beside it.
+   */
   symbol: string
+  /** True only for pinned coin types: SUI, and the tenant's EVE coin. */
+  known: boolean
   name?: string
   description?: string | null
   iconUrl?: string | null
@@ -82,6 +92,7 @@ export type ObjectChangeKind =
   | 'mutated'
   | 'deleted'
   | 'published'
+  | 'wrapped'
   | 'unknown'
 
 export type SimulatedObjectChange = {
@@ -175,6 +186,15 @@ function objectChangeKind(
   if (change.outputState === 'PackageWrite') return 'published'
   if (change.idOperation === 'Created') return 'created'
   if (change.outputState === 'ObjectWrite') return 'mutated'
+  // An existing object that leaves the store without being deleted has been
+  // wrapped inside another object: it is no longer directly owned by anyone.
+  if (
+    change.idOperation === 'None' &&
+    change.inputState === 'Exists' &&
+    change.outputState === 'DoesNotExist'
+  ) {
+    return 'wrapped'
+  }
   return 'unknown'
 }
 
@@ -238,9 +258,14 @@ function buildEvents(
   })
 }
 
+function isKnownCoinType(coinType: string, tenantId?: TenantId): boolean {
+  return isSuiCoinType(coinType) || isEveCoinType(coinType, tenantId)
+}
+
 async function enrichBalanceChanges(
   changes: SuiClientTypes.BalanceChange[],
   resolveCoinMetadata: CoinMetadataResolver,
+  tenantId: TenantId | undefined,
 ): Promise<SimulatedBalanceChange[]> {
   // Drop zero-amount changes, then resolve metadata concurrently — the lookups
   // are independent, so awaiting them one-by-one would serialize a round-trip
@@ -257,6 +282,7 @@ async function enrichBalanceChanges(
       return {
         coinType,
         symbol: metadata?.symbol ?? extractSymbolFromCoinType(coinType),
+        known: isKnownCoinType(coinType, tenantId),
         ...(metadata?.name != null ? { name: metadata.name } : {}),
         ...(metadata?.description !== undefined
           ? { description: metadata.description }
@@ -423,19 +449,27 @@ export function classifyBuildFailure(
  * failure so callers can distinguish "simulation unavailable" from "the
  * transaction would fail on-chain".
  *
+ * @param sender - The wallet account whose balance changes are reported: pass
+ *   the signing account. Lines follow this argument, not the sender recorded
+ *   in the bytes, so a user who is the gas owner of someone else's transaction
+ *   still sees their own SUI debit.
  * @param resolveCoinMetadata - Resolver for coin display facts (decimals,
  *   symbol, name). Inject your own metadata source; see {@link CoinMetadataResolver}.
+ * @param tenantId - Tenant whose EVE coin counts as `known`. Without it, every
+ *   tenant's EVE coin is marked known.
  */
 export async function simulateTransactionOutcome({
   transactionBytes,
   sender,
   suiClient,
   resolveCoinMetadata,
+  tenantId,
 }: {
   transactionBytes: Uint8Array
   sender: string
   suiClient: SuiGrpcClient
   resolveCoinMetadata: CoinMetadataResolver
+  tenantId?: TenantId
 }): Promise<TransactionSimulation> {
   const result = await suiClient.simulateTransaction({
     transaction: transactionBytes,
@@ -447,12 +481,18 @@ export async function simulateTransactionOutcome({
     throw new Error(`Unrecognized simulation response: ${result.$kind}`)
   }
   const effects = inner.effects
-  const gas = buildGas(effects?.gasUsed)
-  const digest = effects?.transactionDigest ?? inner.digest ?? ''
+  // A response without effects says nothing about the outcome. Reporting it as
+  // a success with no balance changes would read as "nothing happens", so
+  // treat it as unavailable, like a transport failure.
+  if (!effects) {
+    throw new Error('Simulation response carried no effects')
+  }
+  const gas = buildGas(effects.gasUsed)
+  const digest = effects.transactionDigest ?? inner.digest ?? ''
   const changedObjects = buildChangedObjects(effects, inner.objectTypes)
   const events = buildEvents(inner.events)
 
-  if (effects?.status.success === false) {
+  if (effects.status.success === false) {
     return buildFailureSimulation({
       error: effects.status.error?.message ?? 'Transaction would fail',
       digest,
@@ -475,6 +515,7 @@ export async function simulateTransactionOutcome({
     balanceChanges: await enrichBalanceChanges(
       senderChanges,
       resolveCoinMetadata,
+      tenantId,
     ),
     changedObjects,
     events,

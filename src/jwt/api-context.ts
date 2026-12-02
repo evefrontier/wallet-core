@@ -14,30 +14,48 @@ export const EVE_API_HOST_TEMPLATE = 'api.{tier}.pub.evefrontier.com'
 
 export type ApiTier = (typeof VALID_TIERS)[number]
 
-const VALID_TIER_SET: ReadonlySet<string> = new Set(VALID_TIERS)
+// Tiers each tenant may use; the first is the default when the token carries
+// no tier claim. Binding the tier to the tenant keeps a token for a live tenant
+// from being routed (bearer token included) to a lower environment's host.
+const TENANT_TIERS: Record<TenantId, readonly ApiTier[]> = {
+  [TenantId.STILLNESS]: ['live'],
+  [TenantId.LIMINALITY]: ['ptu'],
+  [TenantId.UTOPIA]: ['uat'],
+  [TenantId.UMBRA]: ['uat'],
+  [TenantId.TAUCETI]: ['test', 'dev'],
+  [TenantId.TIAKI]: ['test', 'dev'],
+  [TenantId.TETRA]: ['test', 'dev'],
+  [TenantId.TESSERACT]: ['test', 'dev'],
+}
+
+function isTenantId(tenant: string): tenant is TenantId {
+  return Object.hasOwn(TENANT_TIERS, tenant)
+}
 
 /**
  * Resolves the effective API tier for a tenant/claims combination.
  *
- * `stillness` defaults to `live`, `liminality` to `ptu` and unlisted tenants to `test`,
- * but an explicit `tier` claim overrides both. `utopia`/`umbra` are always
- * `uat`.
+ * Each tenant is bound to its tiers: `stillness` is `live`, `liminality` is
+ * `ptu`, `utopia`/`umbra` are `uat`, and the test tenants are `test` (or
+ * `dev` when the `tier` claim asks for it). A missing `tier` claim gets the
+ * tenant's default; a matching claim is accepted.
+ *
+ * @throws when the tenant is not a known {@link TenantId}, or the `tier` claim
+ * names a tier the tenant may not use.
  */
 export function resolveEveTier(
   claims: Pick<EveJwtClaims, 'tenant' | 'tier'>,
-): string {
-  switch (claims.tenant) {
-    case TenantId.STILLNESS:
-      return claims.tier || 'live'
-    case TenantId.LIMINALITY:
-      return claims.tier || 'ptu'
-    case TenantId.UTOPIA:
-      return 'uat'
-    case TenantId.UMBRA:
-      return 'uat'
-    default:
-      return claims.tier || 'test'
+): ApiTier {
+  if (!isTenantId(claims.tenant)) {
+    throw new Error('Unknown tenant claim in token')
   }
+  const allowed = TENANT_TIERS[claims.tenant]
+  if (!claims.tier) return allowed[0] as ApiTier
+  const tier = allowed.find((candidate) => candidate === claims.tier)
+  if (!tier) {
+    throw new Error('Invalid tier claim in token')
+  }
+  return tier
 }
 
 export interface ApiContext {
@@ -65,7 +83,8 @@ export interface GetApiContextOptions {
  * formation and request routing, not for trust decisions.
  *
  * @throws when the token is malformed, the host template has no `{tier}`
- * placeholder, or the resolved tier is not one of {@link VALID_TIERS}.
+ * placeholder, the tenant is unknown, or the tier claim is not one the tenant
+ * may use (see {@link resolveEveTier}).
  */
 export function getApiContext(
   token: string,
@@ -79,14 +98,10 @@ export function getApiContext(
   const claims = decodeEveClaims(token)
   const tier = resolveEveTier(claims)
 
-  if (!VALID_TIER_SET.has(tier)) {
-    throw new Error('Invalid tier claim in token')
-  }
-
   return {
     apiBaseUrl: `https://${apiHostTemplate.replace('{tier}', tier)}`,
     tenant: claims.tenant,
-    tier: tier as ApiTier,
+    tier,
     claims,
   }
 }

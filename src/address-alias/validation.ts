@@ -1,4 +1,4 @@
-import { isValidSuiAddress } from '@mysten/sui/utils'
+import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils'
 import { excludeAddress, includesAddress } from './address'
 import { type AddressAliasesInfo, MAX_ADDRESS_ALIASES } from './config'
 import { hasEnforceableAlias } from './enforcement'
@@ -8,14 +8,23 @@ export type ValidateAddressAliasParams = {
   existing: string[]
 }
 
+export type ValidateNewAddressAliasParams = ValidateAddressAliasParams & {
+  /**
+   * The account the alias is for. When given, the owner's own address is
+   * rejected: it provides no key continuity and does not satisfy enforcement.
+   */
+  owner?: string
+}
+
 /**
  * Returns the first blocking error for a candidate address alias, or `null` when
- * it is safe to submit.
+ * it is safe to submit. Pass `owner` so the owner's own address is rejected.
  */
 export const validateNewAddressAlias = ({
   addressAlias,
   existing,
-}: ValidateAddressAliasParams): string | null => {
+  owner,
+}: ValidateNewAddressAliasParams): string | null => {
   const trimmed = addressAlias.trim()
 
   if (!trimmed) {
@@ -23,6 +32,12 @@ export const validateNewAddressAlias = ({
   }
   if (!isValidSuiAddress(trimmed)) {
     return 'Not a valid Sui address'
+  }
+  if (
+    owner !== undefined &&
+    normalizeSuiAddress(trimmed) === normalizeSuiAddress(owner.trim())
+  ) {
+    return 'Cannot register the owner address as its own alias'
   }
   if (includesAddress(existing, trimmed)) {
     return 'Address is already an address alias'

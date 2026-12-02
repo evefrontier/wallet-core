@@ -1,11 +1,16 @@
 import { isValidSuiAddress } from '@mysten/sui/utils'
 import { decodeEveClaims } from '#src/jwt'
+import { TenantId } from '#src/tenant'
 import {
   isNonEmptyString,
   isObjectRecord,
   isUnsignedDecimalIntegerStringBelow,
 } from '#src/utils'
 import { SponsoredTransactionActions } from './actions'
+import {
+  type SponsoredTransactionExpectation,
+  verifySponsoredTransactionBytes,
+} from './verify'
 import type {
   SponsoredTransactionInput,
   SponsoredTransactionOutput,
@@ -38,6 +43,7 @@ export type SponsoredTransactionErrorCode =
   | 'invalid_input'
   | 'invalid_shape'
   | 'execute_failed'
+  | 'verification_failed'
 
 /**
  * Thrown when the sponsored transaction API returns a non-OK response or an
@@ -79,6 +85,52 @@ export interface SponsoredTransactionApiContext {
   getApiGatewayToken: () => string
   /** Fetch override for tests or non-global fetch environments. Defaults to `globalThis.fetch`. */
   fetch?: typeof globalThis.fetch
+  /**
+   * The account that will sign the prepared transactions. When set, the
+   * prepare calls decode the returned bytes with
+   * {@link verifySponsoredTransactionBytes} and throw `verification_failed`
+   * unless they do what was requested. Set it unless the gateway is fully
+   * trusted: without it, gateway-built bytes are returned after a shape check
+   * only.
+   */
+  expectedSender?: string
+  /**
+   * Extra world package ids entity actions may call, on top of those the MVR
+   * cache knows for the token's tenant. Needed for tenants whose tier the
+   * cache does not cover yet (uat, ptu, live); without any known ids, entity
+   * verification fails. Only used when `expectedSender` is set.
+   */
+  worldPackageIds?: readonly string[]
+}
+
+function entityExpectation(
+  context: SponsoredTransactionApiContext,
+): SponsoredTransactionExpectation {
+  const tenant = resolveTenant(context.getApiGatewayToken())
+  const tenantId = (Object.values(TenantId) as string[]).includes(tenant)
+    ? (tenant as TenantId)
+    : undefined
+  return {
+    kind: 'entity-action',
+    ...(tenantId !== undefined ? { tenantId } : {}),
+    ...(context.worldPackageIds !== undefined
+      ? { worldPackageIds: context.worldPackageIds }
+      : {}),
+  }
+}
+
+function verifyIfExpected(
+  unsigned: UnsignedSponsoredTransaction,
+  context: SponsoredTransactionApiContext,
+  expectation: SponsoredTransactionExpectation,
+): UnsignedSponsoredTransaction {
+  if (context.expectedSender !== undefined) {
+    verifySponsoredTransactionBytes(unsigned.bcsDataB64Bytes, {
+      sender: context.expectedSender,
+      expectation,
+    })
+  }
+  return unsigned
 }
 
 /** Reads the `X-Tenant` value from the gateway token's `tenant` claim. */
@@ -251,11 +303,15 @@ export async function fetchUnsignedSponsoredTransaction(
     context,
   )
 
-  return parseUnsignedTransaction(
-    response,
-    raw,
-    'Failed to fetch sponsored transaction',
-    'Sponsored tx API',
+  return verifyIfExpected(
+    parseUnsignedTransaction(
+      response,
+      raw,
+      'Failed to fetch sponsored transaction',
+      'Sponsored tx API',
+    ),
+    context,
+    entityExpectation(context),
   )
 }
 
@@ -263,7 +319,8 @@ export async function fetchUnsignedSponsoredTransaction(
  * Submits the user's signature for a previously prepared sponsored
  * transaction; the gateway co-signs and executes it.
  *
- * @throws SponsoredTransactionError on non-OK responses (`execute_failed`).
+ * @throws SponsoredTransactionError on non-OK responses or a failed execution
+ * (`execute_failed`), or a success without a digest (`invalid_shape`).
  */
 export async function executeSponsoredTransaction(
   params: {
@@ -291,7 +348,6 @@ export async function executeSponsoredTransaction(
   }
 
   const result = isObjectRecord(raw) ? raw : {}
-  const digest = isNonEmptyString(result.digest) ? result.digest : '0x0'
   const executionStatus = isNonEmptyString(result.executionStatus)
     ? result.executionStatus
     : ''
@@ -312,8 +368,18 @@ export async function executeSponsoredTransaction(
     )
   }
 
+  // A success without a digest gives the caller nothing to look up on chain;
+  // never stand in a placeholder that reads like a real digest.
+  if (!isNonEmptyString(result.digest)) {
+    throw new SponsoredTransactionError(
+      'invalid_shape',
+      'Sponsored transaction execution succeeded without a digest',
+      { httpStatus: response.status, raw },
+    )
+  }
+
   return {
-    digest,
+    digest: result.digest,
     executionStatus,
     ...(executionErrorMessage !== undefined ? { executionErrorMessage } : {}),
   }
@@ -363,10 +429,14 @@ export async function fetchUnsignedAddressAliasTransaction(
     context,
   )
 
-  return parseUnsignedTransaction(
-    response,
-    raw,
-    'Failed to prepare address alias transaction',
-    'Address alias API',
+  return verifyIfExpected(
+    parseUnsignedTransaction(
+      response,
+      raw,
+      'Failed to prepare address alias transaction',
+      'Address alias API',
+    ),
+    context,
+    { kind: 'address-alias', request },
   )
 }

@@ -1,6 +1,8 @@
+import { normalizeSuiAddress } from '@mysten/sui/utils'
 import type { ApiTier } from '#src/jwt/api-context'
 import { getMvrCache } from './mvr/mvrCache.generated'
 import {
+  WORLD_PACKAGES,
   WORLD_TYPE_KEYS,
   type WorldPackage,
   type WorldTypeKey,
@@ -192,6 +194,16 @@ export const TENANT_CONFIG: Record<TenantId, TenantConfig> = Object.fromEntries(
  * Resolve a world Move type to its fully-qualified, type-origin tag for a
  * tenant, e.g. `0x…::identity::Identity`. Throws if the tenant's tier is not in
  * the MVR cache.
+ *
+ * The embedded cache covers the `dev` and `test` tiers, so the `test`-tier
+ * tenants (tauceti, tiaki, tetra, tesseract) resolve. `uat`, `ptu` and `live`
+ * world packages are not on MVR yet, so utopia, umbra, liminality and
+ * stillness throw until they are and the cache is regenerated
+ * (`bun run gen:mvr`). The `power::fuel::Fuel` key throws on every tier: the
+ * world-power package has no `fuel` module (`Fuel` is defined in
+ * `power_grid`). Lookups fail closed: callers get an error, never a wrong
+ * type. Cached entries are checked against the chain's type-origin tables by
+ * `scripts/verify-mvr-cache.ts`.
  * @category Utilities
  */
 export const getTenantWorldType = (
@@ -201,7 +213,8 @@ export const getTenantWorldType = (
 
 /**
  * A world package's id (type-origin) for a tenant. Throws if the tenant's tier
- * is not in the MVR cache.
+ * is not in the MVR cache; see {@link getTenantWorldType} for which tiers the
+ * cache covers today.
  * @category Utilities
  */
 export const getTenantWorldPackageId = (
@@ -217,3 +230,20 @@ export const EVE_PACKAGE_ID_BY_TENANT = Object.fromEntries(
     ([id, config]) => [id, config.evePackageId],
   ),
 ) as Record<TenantId, string>
+
+/**
+ * The latest package id of each of the tenant's world packages, as the MVR
+ * cache records it, normalized. Empty when the tenant's tier is not in the
+ * cache. Used to pin which packages a gateway-built transaction may call:
+ * only the latest version, since calling an older package version is safe
+ * only if the world contracts check versions. Type-origin ids (older
+ * versions) stay available through {@link getWorldType} for type checks.
+ * @category Utilities
+ */
+export const getTenantWorldPackageIds = (tenant: TenantId): string[] => {
+  const tier = TENANT_CONFIG[tenant].worldTier
+  return WORLD_PACKAGES.flatMap((pkg) => {
+    const latest = worldMvrCache.packages[worldMvrName(pkg, tier)]
+    return latest ? [normalizeSuiAddress(latest)] : []
+  })
+}

@@ -1,3 +1,5 @@
+import { Transaction } from '@mysten/sui/transactions'
+import { toBase58, toBase64 } from '@mysten/sui/utils'
 import { describe, expect, it, vi } from 'vitest'
 import {
   executeSponsoredTransaction,
@@ -431,6 +433,85 @@ describe('fetchUnsignedAddressAliasTransaction', () => {
 
 describe('executeSponsoredTransaction', () => {
   const PARAMS = { preparationId: 'prep-1', userSignatureB64Bytes: 'c2ln' }
+
+  it('should reject a success response without a digest', async () => {
+    const { context } = contextWithResponse(
+      jsonResponse({ executionStatus: 'success' }),
+    )
+
+    await expect(
+      executeSponsoredTransaction(
+        { preparationId: 'prep-1', userSignatureB64Bytes: 'sig' },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_shape' })
+  })
+
+  it('should verify prepared bytes when an expected sender is set', async () => {
+    const { context } = contextWithResponse(
+      jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+    )
+
+    await expect(
+      fetchUnsignedSponsoredTransaction(INPUT, {
+        ...context,
+        expectedSender: `0x${'a'.repeat(64)}`,
+      }),
+    ).rejects.toMatchObject({ code: 'verification_failed' })
+  })
+
+  describe('automatic entity-action verification', () => {
+    const USER = `0x${'a'.repeat(64)}`
+    const WORLD = `0x${'7'.repeat(64)}`
+
+    async function entityBytes(): Promise<string> {
+      const ref = (fill: string) => ({
+        objectId: `0x${fill.repeat(64)}`,
+        version: '1',
+        digest: toBase58(new Uint8Array(32).fill(1)),
+      })
+      const tx = new Transaction()
+      tx.setSender(USER)
+      tx.setGasOwner(`0x${'5'.repeat(64)}`)
+      tx.setGasPrice(1_000)
+      tx.setGasBudget(1_000_000)
+      tx.setGasPayment([ref('b')])
+      tx.moveCall({
+        target: `${WORLD}::metadata::edit`,
+        arguments: [tx.objectRef(ref('f'))],
+      })
+      return toBase64(await tx.build())
+    }
+
+    it('accepts world calls when worldPackageIds names the package', async () => {
+      const bcsDataB64Bytes = await entityBytes()
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [WORLD],
+        }),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+    })
+
+    it('fails closed for a tenant with no cached world ids and none supplied', async () => {
+      const bcsDataB64Bytes = await entityBytes()
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(INPUT, {
+          ...context,
+          expectedSender: USER,
+        }),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+  })
 
   it('should POST the signature to the execute endpoint and return the digest and status', async () => {
     const { context, fetchMock } = contextWithResponse(

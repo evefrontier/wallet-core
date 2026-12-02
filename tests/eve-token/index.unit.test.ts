@@ -28,6 +28,25 @@ const expectedEveCoinTypes = {
 } satisfies Record<TenantId, string>
 
 describe('eve-token', () => {
+  it('should match only the given tenant EVE type when a tenant is passed', () => {
+    const stillness = getEveCoinType(TenantId.STILLNESS)
+    const utopia = getEveCoinType(TenantId.UTOPIA)
+
+    expect(isEveCoinType(stillness, TenantId.STILLNESS)).toBe(true)
+    expect(isEveCoinType(utopia, TenantId.STILLNESS)).toBe(false)
+    expect(isEveCoinType(utopia)).toBe(true)
+  })
+
+  it('should match non-canonical spellings of a known EVE type', () => {
+    const stillness = getEveCoinType(TenantId.STILLNESS)
+    const [address, ...rest] = stillness.split('::')
+    const upper = `0x${(address as string).slice(2).toUpperCase()}::${rest.join('::')}`
+
+    expect(upper).not.toBe(stillness)
+    expect(isEveCoinType(upper)).toBe(true)
+    expect(isEveCoinType('not a type')).toBe(false)
+  })
+
   it('should build EVE coin types with an address and EVE type suffix', () => {
     for (const tenantId of Object.values(TenantId)) {
       expect(getEveCoinType(tenantId)).toMatch(eveCoinTypePattern)

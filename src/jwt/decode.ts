@@ -34,7 +34,11 @@ export function decodeJwtPayload<T = Record<string, unknown>>(
     throw new Error('Invalid JWT: payload is not base64url-encoded JSON')
   }
 
-  if (payload === null || typeof payload !== 'object') {
+  if (
+    payload === null ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload)
+  ) {
     throw new Error('Invalid JWT: payload is not a JSON object')
   }
 

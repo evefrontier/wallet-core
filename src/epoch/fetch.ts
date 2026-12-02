@@ -33,5 +33,13 @@ export async function fetchEpochFromSystemState(
     )
   }
 
+  // A zero or negative duration would put every epoch boundary at "now" and
+  // drive the transition watcher to refresh about once per millisecond.
+  if (epochDurationMs <= 0) {
+    throw new Error(
+      `System state returned non-positive epochDurationMs=${systemState.parameters.epochDurationMs}`,
+    )
+  }
+
   return { currentEpoch, epochDurationMs, epochStartTimestampMs }
 }

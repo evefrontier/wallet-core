@@ -39,17 +39,29 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile --ignore-scripts
 
+      # Publish only what passes the same checks as CI, run on the exact commit
+      # being released rather than trusting an earlier CI run.
+      - name: Lint
+        run: bun run lint
+
+      - name: Install test dependencies
+        run: bunx playwright install --with-deps chromium
+
+      - name: Test
+        run: bun run test
+
       - name: Build
         run: bun run build
 
       # Manual runs only build, so a dispatch can be used to test the
       # workflow without publishing. The token goes through env, not ${{ }}
       # in run. Trusted publishing is npmjs.com-only and doesn't apply to
-      # GitHub Packages.
+      # GitHub Packages. The auth line goes to the runner's user config, not
+      # the tracked project .npmrc, so it can never be committed or packed.
       - name: Publish
         if: github.event_name == 'release'
         env:
           GH_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: | # zizmor: ignore[use-trusted-publishing]
-          echo "//npm.pkg.github.com/:_authToken=${GH_PACKAGES_TOKEN}" >> .npmrc
+          echo "//npm.pkg.github.com/:_authToken=${GH_PACKAGES_TOKEN}" >> "$HOME/.npmrc"
           bun publish

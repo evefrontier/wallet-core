@@ -15,76 +15,120 @@ const mainnetResolution = {
 }
 const testnetResolution = {
   packages: {
-    '@evefrontier/world-generic-module-dev':
-      '0x83e72009135503c350f723cbfedc19d13c0aa5366dfd56ab4b0f1eb6a49f7292',
-    '@evefrontier/currency-test':
-      '0x6407060579895a8b30f7d30d2447046eb80ecc23f0c9acde09222b2a505583c9',
-    '@evefrontier/world-power-dev':
-      '0x652f9bbd18bf5b22ee20df4bdf2a750825b3157c0db085de139646ac3245cfcd',
-    '@evefrontier/world-metadata-dev':
-      '0xf2698b70aef7bd2fc1ebbb71e77773ca01cb501dbc758505de61511b593e1466',
-    '@evefrontier/world-killmail-dev':
-      '0xd3b6fca92562a304280bf9b780816e26ffc9444aabc44499920fc47bb31bf2c0',
-    '@evefrontier/world-core-dev':
-      '0x0a4f1548929e834800da94990c419bc1ca63a836eeed517aada08788e2f00bca',
-    '@evefrontier/world-creation-dev':
-      '0x767b92a10e40b00ec1783f73bbccff83d967fc1dca029c03ff64643a1b5ce2ef',
+    '@evefrontier/currency-dev':
+      '0xf1a80370c3a125ab9cb4d97b70f560d36ed0171b8f05baccd7ce30216b8e4416',
     '@evefrontier/currency-ptu':
       '0xf298ea7a927237f0cd045ff5926ecdde59bb469b69fa42e70dd47eb0f5feb21a',
-    '@evefrontier/world-inventory-dev':
-      '0xfe1bf70feba20e7f2d6d6303484e5a1275781d17a2f59f8779f60b1a49871808',
+    '@evefrontier/currency-test':
+      '0x6407060579895a8b30f7d30d2447046eb80ecc23f0c9acde09222b2a505583c9',
+    '@evefrontier/currency-uat':
+      '0x5a575ae8d55c0ee9a4486a5a7d227e682679ef3e34fe19ff3cac6bd17a04ccd6',
     '@evefrontier/currency':
       '0xc663658ff707985246bc7b5c605a458ec2caea28bfc35c253eb526dcf961643e',
     '@evefrontier/world-character-dev':
-      '0x029e9cc9bdceb44ede8b3f848ddaae972f059641ededc5609255a04ea402ff17',
-    '@evefrontier/currency-uat':
-      '0x5a575ae8d55c0ee9a4486a5a7d227e682679ef3e34fe19ff3cac6bd17a04ccd6',
-    '@evefrontier/currency-dev':
-      '0xf1a80370c3a125ab9cb4d97b70f560d36ed0171b8f05baccd7ce30216b8e4416',
+      '0x014aad7698c478ad0d12a2126eebe2b298c5b115ab523db623c338b06e4056c0',
+    '@evefrontier/world-character-test':
+      '0x4fb9dfa18da58a60a357628e904636fc62067ccdc373d1558931ecf6af9692d4',
+    '@evefrontier/world-core-dev':
+      '0x8ab7d351118cf2c21db57dc4d10e397ba2e2d30d5d025f02cbe6817f2ae04092',
+    '@evefrontier/world-core-test':
+      '0x0d61cf6c0432f1a645d94bcdc8a1fc466de989596f4fefe3bb646ba26f4452f3',
+    '@evefrontier/world-creation-dev':
+      '0x410c5fa574ca8f8116a77d6e19863ec37ce49474c8154754ee77db5df86d945d',
+    '@evefrontier/world-creation-test':
+      '0xe69f810a54f33ba8fb131aa94762ed6e70fea7509a4a69ba2fb0cf88f9b7004e',
+    '@evefrontier/world-generic-module-dev':
+      '0x37eca21d60eb8dcd92856f05007372750965fd401498206b2a110569d2379339',
+    '@evefrontier/world-generic-module-test':
+      '0x328c06a01d74d6433aadb13e2aaa19c9d4355d7c86576bfafa3a5d85847be264',
+    '@evefrontier/world-inventory-dev':
+      '0xfdfe5b72dadb472bfb3215246d8d9a5621d3c186835c7c027219db1e83e8cf98',
+    '@evefrontier/world-inventory-test':
+      '0x8cd72952e4e5f5278f6404aa517d265565a93a855aa31293bcd84e64f83c0495',
+    '@evefrontier/world-killmail-dev':
+      '0x9ceece7db2f4a6e93ae733e0364809ce254a75f1f10310502b72c954be70920e',
+    '@evefrontier/world-killmail-test':
+      '0x5f7ec6a695c5782fa07c6d1daa20564af0c36e5dd633d7e2a58db0ff2af71745',
+    '@evefrontier/world-metadata-dev':
+      '0xcc3725f5aebfd5e0a7f7160621375451b99e3681f27608ca4b40159005d6888c',
+    '@evefrontier/world-metadata-test':
+      '0x5002d8bc159f05967013dd5af7f0f72c8c32d3d766c0af3b7a2cc3dda1c9ebfb',
+    '@evefrontier/world-power-dev':
+      '0x4305b883bd5f70ccf6261132521a0aaee46a0d1f95c4699b517fc19e9586c6f3',
+    '@evefrontier/world-power-test':
+      '0xe1a9d865eefe8f9068029563ad1c8b7670de55fcbac56cc8ad6d4af3ea3ad1a1',
   },
   types: {
-    '@evefrontier/currency-ptu::EVE::EVE':
-      '0xf298ea7a927237f0cd045ff5926ecdde59bb469b69fa42e70dd47eb0f5feb21a::EVE::EVE',
-    '@evefrontier/world-inventory-dev::item::Item':
-      '0xfe1bf70feba20e7f2d6d6303484e5a1275781d17a2f59f8779f60b1a49871808::item::Item',
-    '@evefrontier/world-metadata-dev::metadata::Metadata':
-      '0xf2698b70aef7bd2fc1ebbb71e77773ca01cb501dbc758505de61511b593e1466::metadata::Metadata',
-    '@evefrontier/currency::EVE::EVE':
-      '0xc663658ff707985246bc7b5c605a458ec2caea28bfc35c253eb526dcf961643e::EVE::EVE',
-    '@evefrontier/world-killmail-dev::record::Killmail':
-      '0xd3b6fca92562a304280bf9b780816e26ffc9444aabc44499920fc47bb31bf2c0::record::Killmail',
-    '@evefrontier/world-character-dev::identity::Identity':
-      '0x029e9cc9bdceb44ede8b3f848ddaae972f059641ededc5609255a04ea402ff17::identity::Identity',
-    '@evefrontier/currency-uat::EVE::EVE':
-      '0x5a575ae8d55c0ee9a4486a5a7d227e682679ef3e34fe19ff3cac6bd17a04ccd6::EVE::EVE',
     '@evefrontier/currency-dev::EVE::EVE':
       '0xf1a80370c3a125ab9cb4d97b70f560d36ed0171b8f05baccd7ce30216b8e4416::EVE::EVE',
-    '@evefrontier/world-power-dev::fuel::Fuel':
-      '0x652f9bbd18bf5b22ee20df4bdf2a750825b3157c0db085de139646ac3245cfcd::fuel::Fuel',
-    '@evefrontier/world-killmail-dev::record::KillmailCreated':
-      '0xd3b6fca92562a304280bf9b780816e26ffc9444aabc44499920fc47bb31bf2c0::record::KillmailCreated',
-    '@evefrontier/world-inventory-dev::item::ItemBurned':
-      '0xfe1bf70feba20e7f2d6d6303484e5a1275781d17a2f59f8779f60b1a49871808::item::ItemBurned',
+    '@evefrontier/currency-ptu::EVE::EVE':
+      '0xf298ea7a927237f0cd045ff5926ecdde59bb469b69fa42e70dd47eb0f5feb21a::EVE::EVE',
     '@evefrontier/currency-test::EVE::EVE':
       '0x6407060579895a8b30f7d30d2447046eb80ecc23f0c9acde09222b2a505583c9::EVE::EVE',
-    '@evefrontier/world-core-dev::object_registry::ObjectRegistry':
-      '0x0a4f1548929e834800da94990c419bc1ca63a836eeed517aada08788e2f00bca::object_registry::ObjectRegistry',
+    '@evefrontier/currency-uat::EVE::EVE':
+      '0x5a575ae8d55c0ee9a4486a5a7d227e682679ef3e34fe19ff3cac6bd17a04ccd6::EVE::EVE',
+    '@evefrontier/currency::EVE::EVE':
+      '0xc663658ff707985246bc7b5c605a458ec2caea28bfc35c253eb526dcf961643e::EVE::EVE',
     '@evefrontier/world-character-dev::identity::CharacterCreated':
-      '0x029e9cc9bdceb44ede8b3f848ddaae972f059641ededc5609255a04ea402ff17::identity::CharacterCreated',
-    '@evefrontier/world-inventory-dev::inventory::Inventory':
-      '0xfe1bf70feba20e7f2d6d6303484e5a1275781d17a2f59f8779f60b1a49871808::inventory::Inventory',
-    '@evefrontier/world-core-dev::entity_key::EntityKey':
-      '0x0a4f1548929e834800da94990c419bc1ca63a836eeed517aada08788e2f00bca::entity_key::EntityKey',
-    '@evefrontier/world-core-dev::entity::Entity':
-      '0x0a4f1548929e834800da94990c419bc1ca63a836eeed517aada08788e2f00bca::entity::Entity',
+      '0x014aad7698c478ad0d12a2126eebe2b298c5b115ab523db623c338b06e4056c0::identity::CharacterCreated',
+    '@evefrontier/world-character-dev::identity::Identity':
+      '0x014aad7698c478ad0d12a2126eebe2b298c5b115ab523db623c338b06e4056c0::identity::Identity',
+    '@evefrontier/world-character-test::identity::CharacterCreated':
+      '0x4fb9dfa18da58a60a357628e904636fc62067ccdc373d1558931ecf6af9692d4::identity::CharacterCreated',
+    '@evefrontier/world-character-test::identity::Identity':
+      '0x4fb9dfa18da58a60a357628e904636fc62067ccdc373d1558931ecf6af9692d4::identity::Identity',
     '@evefrontier/world-core-dev::access_cap::AccessCap':
-      '0x0a4f1548929e834800da94990c419bc1ca63a836eeed517aada08788e2f00bca::access_cap::AccessCap',
-    '@evefrontier/world-generic-module-dev::generic_module::GenericModule':
-      '0x83e72009135503c350f723cbfedc19d13c0aa5366dfd56ab4b0f1eb6a49f7292::generic_module::GenericModule',
-    '@evefrontier/world-inventory-dev::item::ItemMinted':
-      '0xfe1bf70feba20e7f2d6d6303484e5a1275781d17a2f59f8779f60b1a49871808::item::ItemMinted',
+      '0x8ab7d351118cf2c21db57dc4d10e397ba2e2d30d5d025f02cbe6817f2ae04092::access_cap::AccessCap',
+    '@evefrontier/world-core-dev::entity_key::EntityKey':
+      '0x8ab7d351118cf2c21db57dc4d10e397ba2e2d30d5d025f02cbe6817f2ae04092::entity_key::EntityKey',
+    '@evefrontier/world-core-dev::entity::Entity':
+      '0x8ab7d351118cf2c21db57dc4d10e397ba2e2d30d5d025f02cbe6817f2ae04092::entity::Entity',
+    '@evefrontier/world-core-dev::object_registry::ObjectRegistry':
+      '0x8ab7d351118cf2c21db57dc4d10e397ba2e2d30d5d025f02cbe6817f2ae04092::object_registry::ObjectRegistry',
+    '@evefrontier/world-core-test::access_cap::AccessCap':
+      '0x0d61cf6c0432f1a645d94bcdc8a1fc466de989596f4fefe3bb646ba26f4452f3::access_cap::AccessCap',
+    '@evefrontier/world-core-test::entity_key::EntityKey':
+      '0x0d61cf6c0432f1a645d94bcdc8a1fc466de989596f4fefe3bb646ba26f4452f3::entity_key::EntityKey',
+    '@evefrontier/world-core-test::entity::Entity':
+      '0x0d61cf6c0432f1a645d94bcdc8a1fc466de989596f4fefe3bb646ba26f4452f3::entity::Entity',
+    '@evefrontier/world-core-test::object_registry::ObjectRegistry':
+      '0x0d61cf6c0432f1a645d94bcdc8a1fc466de989596f4fefe3bb646ba26f4452f3::object_registry::ObjectRegistry',
     '@evefrontier/world-creation-dev::layout::Layout':
-      '0x767b92a10e40b00ec1783f73bbccff83d967fc1dca029c03ff64643a1b5ce2ef::layout::Layout',
+      '0x410c5fa574ca8f8116a77d6e19863ec37ce49474c8154754ee77db5df86d945d::layout::Layout',
+    '@evefrontier/world-creation-test::layout::Layout':
+      '0xe69f810a54f33ba8fb131aa94762ed6e70fea7509a4a69ba2fb0cf88f9b7004e::layout::Layout',
+    '@evefrontier/world-generic-module-dev::generic_module::GenericModule':
+      '0x37eca21d60eb8dcd92856f05007372750965fd401498206b2a110569d2379339::generic_module::GenericModule',
+    '@evefrontier/world-generic-module-test::generic_module::GenericModule':
+      '0x328c06a01d74d6433aadb13e2aaa19c9d4355d7c86576bfafa3a5d85847be264::generic_module::GenericModule',
+    '@evefrontier/world-inventory-dev::inventory::Inventory':
+      '0xfdfe5b72dadb472bfb3215246d8d9a5621d3c186835c7c027219db1e83e8cf98::inventory::Inventory',
+    '@evefrontier/world-inventory-dev::item::Item':
+      '0xfdfe5b72dadb472bfb3215246d8d9a5621d3c186835c7c027219db1e83e8cf98::item::Item',
+    '@evefrontier/world-inventory-dev::item::ItemBurned':
+      '0xfdfe5b72dadb472bfb3215246d8d9a5621d3c186835c7c027219db1e83e8cf98::item::ItemBurned',
+    '@evefrontier/world-inventory-dev::item::ItemMinted':
+      '0xfdfe5b72dadb472bfb3215246d8d9a5621d3c186835c7c027219db1e83e8cf98::item::ItemMinted',
+    '@evefrontier/world-inventory-test::inventory::Inventory':
+      '0x8cd72952e4e5f5278f6404aa517d265565a93a855aa31293bcd84e64f83c0495::inventory::Inventory',
+    '@evefrontier/world-inventory-test::item::Item':
+      '0x8cd72952e4e5f5278f6404aa517d265565a93a855aa31293bcd84e64f83c0495::item::Item',
+    '@evefrontier/world-inventory-test::item::ItemBurned':
+      '0x8cd72952e4e5f5278f6404aa517d265565a93a855aa31293bcd84e64f83c0495::item::ItemBurned',
+    '@evefrontier/world-inventory-test::item::ItemMinted':
+      '0x8cd72952e4e5f5278f6404aa517d265565a93a855aa31293bcd84e64f83c0495::item::ItemMinted',
+    '@evefrontier/world-killmail-dev::record::Killmail':
+      '0x9ceece7db2f4a6e93ae733e0364809ce254a75f1f10310502b72c954be70920e::record::Killmail',
+    '@evefrontier/world-killmail-dev::record::KillmailCreated':
+      '0x9ceece7db2f4a6e93ae733e0364809ce254a75f1f10310502b72c954be70920e::record::KillmailCreated',
+    '@evefrontier/world-killmail-test::record::Killmail':
+      '0x5f7ec6a695c5782fa07c6d1daa20564af0c36e5dd633d7e2a58db0ff2af71745::record::Killmail',
+    '@evefrontier/world-killmail-test::record::KillmailCreated':
+      '0x5f7ec6a695c5782fa07c6d1daa20564af0c36e5dd633d7e2a58db0ff2af71745::record::KillmailCreated',
+    '@evefrontier/world-metadata-dev::metadata::Metadata':
+      '0xcc3725f5aebfd5e0a7f7160621375451b99e3681f27608ca4b40159005d6888c::metadata::Metadata',
+    '@evefrontier/world-metadata-test::metadata::Metadata':
+      '0x5002d8bc159f05967013dd5af7f0f72c8c32d3d766c0af3b7a2cc3dda1c9ebfb::metadata::Metadata',
   },
 }
 

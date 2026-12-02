@@ -50,4 +50,21 @@ describe('fetchEpochFromSystemState', () => {
       'System state returned non-numeric epoch fields',
     )
   })
+
+  it('should throw when the epoch duration is not positive', async () => {
+    for (const epochDurationMs of ['0', '-1']) {
+      const getCurrentSystemState = vi.fn().mockResolvedValue({
+        systemState: {
+          epoch: '123',
+          epochStartTimestampMs: `${EPOCH_START}`,
+          parameters: { epochDurationMs },
+        },
+      })
+      const client = { core: { getCurrentSystemState } } as never
+
+      await expect(fetchEpochFromSystemState(client)).rejects.toThrow(
+        'non-positive epochDurationMs',
+      )
+    }
+  })
 })

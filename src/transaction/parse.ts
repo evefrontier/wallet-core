@@ -4,16 +4,40 @@ import { fromBase64, toBase64 } from '@mysten/sui/utils'
 export type ParseTransactionBytesResult = {
   /** Display-ready, pretty-printed string for approval/review UIs */
   displayValue: string
-  /** Parsed transaction-like value for review logic. Display formatting must not affect this. */
+  /**
+   * Transaction value for review logic. When `transactionForSigning` is set this
+   * is the SDK-restored transaction data (`Transaction.from(...).getData()`), so
+   * review sees exactly what will be signed. Display formatting must not affect this.
+   */
   reviewValue?: unknown
-  /** Signing-ready transaction string for Transaction.from() - base64 for bytes, JSON for objects, trimmed/normalized for strings */
+  /**
+   * Signing-ready transaction string for Transaction.from(): normalized base64
+   * for bytes, normalized v2 transaction JSON for objects and JSON strings.
+   * Absent when the input cannot be restored; wallets must then refuse to sign
+   * and must never fall back to signing the raw input.
+   */
   transactionForSigning?: string
 }
 
-async function bytesToReviewValue(bytes: Uint8Array): Promise<unknown> {
-  const tx = Transaction.from(bytes)
-  const json = await tx.toJSON()
-  return typeof json === 'string' ? JSON.parse(json) : json
+function bytesToReviewValue(bytes: Uint8Array): unknown {
+  return Transaction.from(bytes).getData()
+}
+
+/**
+ * Restores transaction JSON the way the signer will (`Transaction.from`, which
+ * migrates v1 payloads and selects each command by `$kind`), then returns that
+ * restored data for both review and signing. Returns null when the SDK rejects
+ * the input.
+ */
+function normalizeTransactionJson(
+  json: string,
+): ParseTransactionBytesResult | null {
+  try {
+    const data = Transaction.from(json).getData()
+    return toDisplayResult(data, JSON.stringify(data))
+  } catch {
+    return null
+  }
 }
 
 function parseJsonString(value: string): { ok: true; value: unknown } | null {
@@ -40,11 +64,16 @@ function toDisplayResult(
  * dapp or read back from storage) into display-, review-, and signing-ready
  * forms.
  *
- * - If object: serializes to JSON for display and returns JSON string for signing (Transaction.from() accepts it)
+ * - If object or JSON string: restores it with `Transaction.from()` and returns
+ *   the restored data for display and review, and its JSON for signing
  * - If comma-separated bytes (deprecated dapp format): parses to human-readable JSON and base64 for signing
  * - If base64: parses to human-readable JSON for display, normalized base64 for signing
  * - Otherwise: returns the original string as `displayValue`
  *   (and sets `reviewValue` when it is valid JSON)
+ *
+ * Review and signing always use the same restored transaction, so a payload
+ * the SDK reads differently from its raw JSON (a legacy v1 shape, or a decoy
+ * `kind` key) cannot pass review as something other than what is signed.
  *
  * Never throws: values that cannot be interpreted as a transaction come back
  * with only `displayValue` set (and `reviewValue` when the string is valid
@@ -61,12 +90,9 @@ export async function parseTransactionBytes(
 function parseTransactionObject(
   transaction: Record<string, unknown>,
 ): ParseTransactionBytesResult {
+  let json: string
   try {
-    return toDisplayResult(
-      transaction,
-      // Transaction.from() can accept serialized transaction objects as JSON strings.
-      JSON.stringify(transaction),
-    )
+    json = JSON.stringify(transaction)
   } catch {
     // JSON.stringify throws on bigint values and circular references. Such
     // objects cannot be faithfully serialized for signing, so degrade to a
@@ -76,6 +102,13 @@ function parseTransactionObject(
       reviewValue: transaction,
     }
   }
+
+  return (
+    normalizeTransactionJson(json) ?? {
+      displayValue: JSON.stringify(transaction, null, 2),
+      reviewValue: transaction,
+    }
+  )
 }
 
 /** Best-effort pretty-print for objects JSON.stringify rejects (bigint, cycles). */
@@ -109,6 +142,11 @@ async function parseTransactionString(
     return result
   }
 
+  if (trimmed.startsWith('{')) {
+    const normalized = normalizeTransactionJson(trimmed)
+    if (normalized) return normalized
+  }
+
   const parsed = parseJsonString(transaction)
   return parsed ? { ...result, reviewValue: parsed.value } : result
 }
@@ -119,7 +157,7 @@ async function parseCommaSeparatedBytes(
 ): Promise<ParseTransactionBytesResult> {
   try {
     const bytes = new Uint8Array(trimmed.split(',').map(parseByteValue))
-    return toDisplayResult(await bytesToReviewValue(bytes), toBase64(bytes))
+    return toDisplayResult(bytesToReviewValue(bytes), toBase64(bytes))
   } catch {
     return { displayValue: original }
   }
@@ -130,10 +168,7 @@ async function parseBase64Bytes(
   original: string,
 ): Promise<ParseTransactionBytesResult> {
   try {
-    return toDisplayResult(
-      await bytesToReviewValue(fromBase64(trimmed)),
-      trimmed,
-    )
+    return toDisplayResult(bytesToReviewValue(fromBase64(trimmed)), trimmed)
   } catch {
     return { displayValue: original }
   }

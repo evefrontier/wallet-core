@@ -103,10 +103,69 @@ describe('recoverPasskeyKeypair', () => {
     const keypair = await recoverPasskeyKeypair({
       provider: {} as never,
       publicKey,
+      skipPublicKeyCheck: true,
     })
 
     expect(keypair.getPublicKey().toBase64()).toBe(publicKey)
     expect(isValidSuiAddress(keypair.getPublicKey().toSuiAddress())).toBe(true)
+  })
+
+  it('checks a stored public key against the credential with one ceremony', async () => {
+    const target = Secp256r1Keypair.generate().getPublicKey()
+    const signAndRecover = vi
+      .spyOn(PasskeyKeypair, 'signAndRecover')
+      .mockResolvedValueOnce([target])
+
+    const keypair = await recoverPasskeyKeypair({
+      provider: {} as never,
+      publicKey: target.toBase64(),
+    })
+
+    expect(signAndRecover).toHaveBeenCalledTimes(1)
+    expect(keypair.getPublicKey().toBase64()).toBe(target.toBase64())
+  })
+
+  it('accepts URL-safe and unpadded encodings of the right stored key', async () => {
+    const target = Secp256r1Keypair.generate().getPublicKey()
+    const standard = target.toBase64()
+    const urlSafeUnpadded = standard
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+    vi.spyOn(PasskeyKeypair, 'signAndRecover').mockResolvedValue([target])
+
+    for (const publicKey of [standard.replace(/=+$/, ''), urlSafeUnpadded]) {
+      const keypair = await recoverPasskeyKeypair({
+        provider: {} as never,
+        publicKey,
+      })
+      expect(keypair.getPublicKey().toBase64()).toBe(standard)
+    }
+  })
+
+  it('rejects a stored public key the passkey does not hold', async () => {
+    const stored = Secp256r1Keypair.generate().getPublicKey()
+    const actual = Secp256r1Keypair.generate().getPublicKey()
+    vi.spyOn(PasskeyKeypair, 'signAndRecover').mockResolvedValueOnce([actual])
+
+    await expect(
+      recoverPasskeyKeypair({
+        provider: {} as never,
+        publicKey: stored.toBase64(),
+      }),
+    ).rejects.toThrow('does not hold')
+  })
+
+  it('signs a different random challenge in each recovery ceremony', async () => {
+    const target = Secp256r1Keypair.generate().getPublicKey()
+    const signAndRecover = vi
+      .spyOn(PasskeyKeypair, 'signAndRecover')
+      .mockResolvedValue([target])
+
+    await recoverPasskeyKeypair({ provider: {} as never })
+
+    const [first, second] = signAndRecover.mock.calls.map((call) => call[1])
+    expect(first).not.toEqual(second)
   })
 
   it('runs the two-signature recovery ceremony when no public key is stored', async () => {

@@ -57,6 +57,11 @@ const MNEMONIC_STRENGTH_BITS = 256
  * A freshly generated client-only alias key. Display it to the user once and
  * never persist it: `mnemonic` and `privateKey` are two representations of the
  * same key, and `address` is the value registered on-chain as the alias.
+ *
+ * Both secrets are JavaScript strings, which are immutable and cannot be wiped
+ * from memory. Drop every reference as soon as the user has saved them (clear
+ * UI state, avoid logging or copying them into long-lived stores) so they can
+ * be garbage-collected.
  */
 export interface GeneratedAliasKey {
   /** BIP39 mnemonic (24 words) — the recovery phrase to display once. */
@@ -140,7 +145,11 @@ export interface RegisterAcknowledgedAliasParams {
   signer: TransactionBytesSigner
   /** The alias address to register (from {@link generateAliasKey}). */
   aliasAddress: string
-  /** Must be `true`: the user has acknowledged saving the alias key. */
+  /**
+   * Must be `true`: the user has acknowledged saving the alias key. This is a
+   * caller-supplied boolean, not proof: set it only from an explicit user
+   * action (a checkbox or confirmation step), never by default.
+   */
   acknowledged: boolean
   /**
    * Pre-read aliases info. When omitted it is fetched via `getAddressAliases`.
@@ -197,6 +206,7 @@ export async function registerAcknowledgedAlias({
   const validationError = validateNewAddressAlias({
     addressAlias: aliasAddress,
     existing: aliasesInfo.addressAliases,
+    owner,
   })
   if (validationError) {
     throw new Error(validationError)
@@ -248,6 +258,7 @@ export async function registerAcknowledgedAlias({
       const validationError = validateNewAddressAlias({
         addressAlias: aliasAddress,
         existing: addressAliasInfo.addressAliases,
+        owner,
       })
       if (validationError) {
         throw new Error(validationError)

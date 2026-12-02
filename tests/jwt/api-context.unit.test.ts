@@ -9,18 +9,41 @@ describe('resolveEveTier', () => {
     expect(resolveEveTier({ tenant: 'stillness', tier: '' })).toBe('live')
   })
 
-  it('should respect an explicit tier for stillness', () => {
-    expect(resolveEveTier({ tenant: 'stillness', tier: 'dev' })).toBe('dev')
+  it('should accept a tier claim that matches the tenant', () => {
+    expect(resolveEveTier({ tenant: 'stillness', tier: 'live' })).toBe('live')
+    expect(resolveEveTier({ tenant: 'liminality', tier: 'ptu' })).toBe('ptu')
   })
 
-  it('should force utopia to uat regardless of the tier claim', () => {
-    expect(resolveEveTier({ tenant: 'utopia', tier: 'live' })).toBe('uat')
+  it('should reject a tier claim that would route a live tenant elsewhere', () => {
+    for (const tier of ['dev', 'test', 'uat', 'ptu']) {
+      expect(() => resolveEveTier({ tenant: 'stillness', tier })).toThrow(
+        'Invalid tier claim in token',
+      )
+    }
+  })
+
+  it('should keep utopia on uat and reject other tier claims', () => {
     expect(resolveEveTier({ tenant: 'utopia', tier: '' })).toBe('uat')
+    expect(() => resolveEveTier({ tenant: 'utopia', tier: 'live' })).toThrow(
+      'Invalid tier claim in token',
+    )
   })
 
-  it('should default other tenants to test', () => {
+  it('should default test tenants to test and allow dev', () => {
     expect(resolveEveTier({ tenant: 'tauceti', tier: '' })).toBe('test')
     expect(resolveEveTier({ tenant: 'tauceti', tier: 'dev' })).toBe('dev')
+    expect(() => resolveEveTier({ tenant: 'tauceti', tier: 'live' })).toThrow(
+      'Invalid tier claim in token',
+    )
+  })
+
+  it('should reject an unknown tenant', () => {
+    expect(() => resolveEveTier({ tenant: 'nowhere', tier: '' })).toThrow(
+      'Unknown tenant claim in token',
+    )
+    expect(() => resolveEveTier({ tenant: '', tier: '' })).toThrow(
+      'Unknown tenant claim in token',
+    )
   })
 })
 
@@ -28,14 +51,14 @@ describe('getApiContext', () => {
   it('should derive the API base URL from the resolved tier', () => {
     const token = tokenWithPayload({
       sub: 'user-1',
-      tenant: 'stillness',
+      tenant: 'tauceti',
       tier: 'test',
     })
 
     const context = getApiContext(token, { apiHostTemplate: HOST_TEMPLATE })
 
     expect(context.apiBaseUrl).toBe('https://api.test.example.com')
-    expect(context.tenant).toBe('stillness')
+    expect(context.tenant).toBe('tauceti')
     expect(context.tier).toBe('test')
     expect(context.claims.sub).toBe('user-1')
   })

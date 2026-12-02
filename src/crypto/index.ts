@@ -47,6 +47,7 @@ export { type RawSignParams, signWithIntent } from './sign-with-intent'
 export {
   type BuildTransactionBytesOptions,
   buildTransactionBytes,
+  TransactionSenderMismatchError,
 } from './transaction'
 export type {
   Constructor,

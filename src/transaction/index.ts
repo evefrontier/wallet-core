@@ -9,10 +9,17 @@
  * dapps. `parseTransactionBytes` accepts any of them and produces:
  *
  * - `displayValue` — pretty-printed JSON for approval/review UIs
- * - `reviewValue` — the parsed transaction for programmatic risk review
- *   (e.g. `isAddressAliasCall` from the `./address-alias` entrypoint)
+ * - `reviewValue` — the SDK-restored transaction for programmatic risk review
+ *   (e.g. `reviewTransaction`, or `isAddressAliasCall` from the
+ *   `./address-alias` entrypoint)
  * - `transactionForSigning` — a string `Transaction.from()` accepts
- *   (normalized base64 for byte inputs, JSON for object inputs)
+ *   (normalized base64 for byte inputs, normalized v2 JSON for object and
+ *   JSON-string inputs)
+ *
+ * Review and signing see the same restored transaction. Sign
+ * `transactionForSigning` only, and refuse to sign when it is absent: never
+ * fall back to the raw pending value, which the SDK may read differently from
+ * how it was reviewed.
  *
  * It never throws: uninterpretable input comes back with only
  * `displayValue`, so review UIs can surface it without offering signing.

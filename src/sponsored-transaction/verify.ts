@@ -1,0 +1,196 @@
+import { bcs } from '@mysten/sui/bcs'
+import { Transaction } from '@mysten/sui/transactions'
+import { normalizeSuiAddress, toBase64 } from '@mysten/sui/utils'
+import { isAddressAliasCall } from '#src/address-alias'
+import { getTenantWorldPackageIds, type TenantId } from '#src/tenant'
+import { requiresAcknowledgement, reviewTransaction } from '#src/transaction'
+import type { AddressAliasRequest } from './http'
+import { SponsoredTransactionError } from './http'
+
+const SUI_FRAMEWORK = normalizeSuiAddress('0x2')
+const FRAMEWORK_PACKAGES = new Set([normalizeSuiAddress('0x1'), SUI_FRAMEWORK])
+
+/**
+ * `module::function` names in `0x1`/`0x2` that an entity action may call
+ * besides its world packages. An allow list, not a deny list: the framework
+ * has many functions that send assets away (`sui::transfer`,
+ * `coin::send_funds`, kiosk listings, ...), and a deny list misses some.
+ * Empty until a gateway-built entity transaction is seen to need one; add the
+ * exact function here when it does.
+ */
+const ENTITY_FRAMEWORK_CALL_ALLOWLIST: ReadonlySet<string> = new Set<string>()
+
+/** What a gateway-prepared transaction is expected to do. */
+export type SponsoredTransactionExpectation =
+  /**
+   * An entity action (`update-metadata`, `set-power-grid`). Every MoveCall
+   * must target one of the tenant's world packages: those the MVR cache
+   * knows for `tenantId` plus any in `worldPackageIds`. Pass
+   * `worldPackageIds` for tenants whose tier the cache does not cover yet;
+   * with no known ids, verification fails.
+   */
+  | {
+      kind: 'entity-action'
+      tenantId?: TenantId
+      worldPackageIds?: readonly string[]
+    }
+  /** An address alias `enable` or `add` for the given request. */
+  | { kind: 'address-alias'; request: AddressAliasRequest }
+
+export interface VerifySponsoredTransactionParams {
+  /** The account that will sign: must be the transaction's sender. */
+  sender: string
+  expectation: SponsoredTransactionExpectation
+}
+
+/** Facts read from verified bytes, for display before the user signs. */
+export interface VerifiedSponsoredTransaction {
+  sender: string
+  /** The sponsor paying gas; never the sender. */
+  gasOwner: string
+  /** For an alias `add`: the address being registered, in normalized form. */
+  aliasAddress?: string
+}
+
+function fail(message: string): never {
+  throw new SponsoredTransactionError('verification_failed', message)
+}
+
+function decode(bcsDataB64Bytes: string) {
+  try {
+    return Transaction.from(bcsDataB64Bytes).getData()
+  } catch {
+    return fail('Sponsored transaction bytes could not be decoded')
+  }
+}
+
+function addressPureBytes(address: string): string {
+  return toBase64(bcs.Address.serialize(normalizeSuiAddress(address)).toBytes())
+}
+
+function verifyAliasTransaction(
+  data: ReturnType<typeof decode>,
+  request: AddressAliasRequest,
+): string | undefined {
+  const [command, ...rest] = data.commands
+  const moveCall = command?.MoveCall
+  if (
+    !command ||
+    rest.length > 0 ||
+    !moveCall ||
+    !isAddressAliasCall(command) ||
+    normalizeSuiAddress(moveCall.package) !== SUI_FRAMEWORK ||
+    moveCall.function !== request.action
+  ) {
+    fail(
+      `Expected a single 0x2::address_alias::${request.action} call in the sponsored transaction`,
+    )
+  }
+
+  if (request.action !== 'add') return undefined
+
+  const expected = addressPureBytes(request.personalAccessKeyAddress)
+  const passesAlias = moveCall.arguments.some(
+    (argument) =>
+      argument.$kind === 'Input' &&
+      data.inputs[argument.Input]?.Pure?.bytes === expected,
+  )
+  if (!passesAlias) {
+    fail('The sponsored alias transaction does not add the requested address')
+  }
+  return normalizeSuiAddress(request.personalAccessKeyAddress)
+}
+
+function verifyEntityTransaction(
+  data: ReturnType<typeof decode>,
+  expectation: Extract<
+    SponsoredTransactionExpectation,
+    { kind: 'entity-action' }
+  >,
+): void {
+  const allowed = new Set(
+    [
+      ...(expectation.worldPackageIds ?? []),
+      ...(expectation.tenantId !== undefined
+        ? getTenantWorldPackageIds(expectation.tenantId)
+        : []),
+    ].map((id) => normalizeSuiAddress(id)),
+  )
+  if (allowed.size === 0) {
+    fail(
+      'No world package ids are known for this tenant; pass worldPackageIds to verify entity actions',
+    )
+  }
+
+  for (const command of data.commands) {
+    const moveCall = command.MoveCall
+    if (!moveCall) continue
+    const pkg = normalizeSuiAddress(moveCall.package)
+    if (allowed.has(pkg)) continue
+    const isAllowedFrameworkCall =
+      FRAMEWORK_PACKAGES.has(pkg) &&
+      ENTITY_FRAMEWORK_CALL_ALLOWLIST.has(
+        `${moveCall.module}::${moveCall.function}`,
+      )
+    if (!isAllowedFrameworkCall) {
+      fail(
+        `The sponsored entity transaction calls ${moveCall.package}::${moveCall.module}::${moveCall.function}, which is not a world package`,
+      )
+    }
+  }
+
+  if (requiresAcknowledgement(reviewTransaction(data))) {
+    fail('The sponsored entity transaction contains a dangerous command')
+  }
+}
+
+/**
+ * Decodes gateway-prepared transaction bytes and checks they do what was
+ * requested before the user signs them:
+ *
+ * - the sender is the signing account, and a different account (the sponsor)
+ *   owns gas;
+ * - an address alias transaction is a single `0x2::address_alias::enable` or
+ *   `add` call, and `add` registers exactly the requested address;
+ * - an entity action calls only the tenant's world packages (plus any
+ *   allow-listed `0x1`/`0x2` functions, currently none) and raises no
+ *   danger-class finding from
+ *   `reviewTransaction` (no transfers, publishes, alias changes or
+ *   asset-moving framework calls).
+ *
+ * Returns the decoded sender, gas owner and (for `add`) alias address so the
+ * wallet can show them. Throws `SponsoredTransactionError` with code
+ * `verification_failed` otherwise.
+ */
+export function verifySponsoredTransactionBytes(
+  bcsDataB64Bytes: string,
+  { sender, expectation }: VerifySponsoredTransactionParams,
+): VerifiedSponsoredTransaction {
+  const data = decode(bcsDataB64Bytes)
+
+  if (
+    !data.sender ||
+    normalizeSuiAddress(data.sender) !== normalizeSuiAddress(sender)
+  ) {
+    fail('The sponsored transaction sender is not the signing account')
+  }
+  const gasOwner = data.gasData.owner
+  if (
+    !gasOwner ||
+    normalizeSuiAddress(gasOwner) === normalizeSuiAddress(data.sender)
+  ) {
+    fail('The sponsored transaction is not paid for by a sponsor')
+  }
+
+  if (expectation.kind === 'address-alias') {
+    const aliasAddress = verifyAliasTransaction(data, expectation.request)
+    return {
+      sender: data.sender,
+      gasOwner,
+      ...(aliasAddress !== undefined ? { aliasAddress } : {}),
+    }
+  }
+
+  verifyEntityTransaction(data, expectation)
+  return { sender: data.sender, gasOwner }
+}
