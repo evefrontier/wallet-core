@@ -72,4 +72,4 @@ Releases are cut by publishing a GitHub release; [release.yml](.github/workflows
 | `0.2.0`         | unchecked       | npmjs.com, dist-tag `latest` |
 | `0.2.1-alpha.1` | checked         | npmjs.com, dist-tag `alpha`  |
 
-The workflow fails if the pre-release box disagrees with the version. Prereleases take the version of the stable release they lead up to: `0.2.1-alpha.1`, `0.2.1-alpha.2`, then `0.2.1`. Semver sorts `0.2.0-alpha.1` before `0.2.0`, so don't number alphas from a version that's already out.
+Versions must be `X.Y.Z` or `X.Y.Z-(alpha|beta|rc).N`; the prerelease channel becomes the dist-tag. The workflow fails on any other format, or if the pre-release box disagrees with the version. Prereleases take the version of the stable release they lead up to: `0.2.1-alpha.1`, `0.2.1-alpha.2`, then `0.2.1`. Semver sorts `0.2.0-alpha.1` before `0.2.0`, so don't number alphas from a version that's already out.

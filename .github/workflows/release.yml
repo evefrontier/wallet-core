@@ -3,8 +3,9 @@
 # Every release goes to npmjs.com with provenance. The dist-tag depends on the
 # version:
 #   - Stable (0.2.0): `latest`.
-#   - Prerelease (0.2.1-alpha.1): named after the prerelease id (`alpha`), so
-#     it never becomes `latest` and a range like ^0.2.0 never resolves to it.
+#   - Prerelease (0.2.1-alpha.1, -beta.N, -rc.N): named after the channel
+#     (`alpha`), so it never becomes `latest` and a range like ^0.2.0 never
+#     resolves to it. Any other version format fails the build.
 name: Release
 
 on:
@@ -42,8 +43,9 @@ jobs:
         with:
           node-version-file: '.nvmrc'
 
-      # Fails a release whose tag doesn't match package.json, or whose
-      # prerelease checkbox disagrees with the version, before anything runs.
+      # Fails on a version outside the documented formats, a release whose tag
+      # doesn't match package.json, or whose prerelease checkbox disagrees with
+      # the version, before anything runs.
       - name: Resolve release channel
         id: channel
         env:
@@ -52,17 +54,16 @@ jobs:
           RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           version=$(node -p "require('./package.json').version")
-          case "$version" in
-            *-*)
-              prerelease=true
-              pre=${version#*-}
-              dist_tag=${pre%%[.0-9-]*}
-              ;;
-            *)
-              prerelease=false
-              dist_tag=latest
-              ;;
-          esac
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            prerelease=false
+            dist_tag=latest
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$ ]]; then
+            prerelease=true
+            dist_tag=${BASH_REMATCH[1]}
+          else
+            echo "::error::Version $version must be X.Y.Z or X.Y.Z-(alpha|beta|rc).N"
+            exit 1
+          fi
           if [ "$EVENT_NAME" = release ]; then
             if [ "${RELEASE_TAG#v}" != "$version" ]; then
               echo "::error::Release tag $RELEASE_TAG does not match package.json version $version"
@@ -72,10 +73,6 @@ jobs:
               echo "::error::Version $version needs the release's pre-release box set to $prerelease"
               exit 1
             fi
-          fi
-          if [ -z "$dist_tag" ]; then
-            echo "::error::Can't derive a dist-tag from version $version"
-            exit 1
           fi
           echo "dist-tag=$dist_tag" >> "$GITHUB_OUTPUT"
           echo "Version $version, prerelease=$prerelease, dist-tag=$dist_tag"
@@ -100,7 +97,9 @@ jobs:
       # The publish job ships this exact tarball, so the job holding the
       # publish credential never installs dependencies or runs package code.
       - name: Pack
-        run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/package"
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/package"
 
       - name: Upload package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
