@@ -121,9 +121,21 @@ describe('addressAliasRestrictedMoveCalls', () => {
           '0x2::coin',
           '0x2',
           `0x${'e'.repeat(64)}::address_alias`,
+          '::address_alias',
         ]),
       ),
-    ).toEqual(['0x2::coin', '0x2', `0x${'e'.repeat(64)}::address_alias`])
+    ).toEqual([
+      '0x2::coin',
+      '0x2',
+      `0x${'e'.repeat(64)}::address_alias`,
+      '::address_alias',
+    ])
+  })
+
+  it('starts from the SDK default without a client', () => {
+    expect(addressAliasRestrictedMoveCalls()).toEqual(
+      DEFAULT_RESTRICTED_MOVE_CALLS.filter((e) => e !== '0x2::address_alias'),
+    )
   })
 
   it('lets a real alias transaction build', async () => {
@@ -146,9 +158,7 @@ describe('addressAliasRestrictedMoveCalls', () => {
     await expect(tx.build()).rejects.toThrow(/restricted Move calls/)
     await expect(
       tx.build({
-        restrictedMoveCalls: addressAliasRestrictedMoveCalls(
-          clientWith([...DEFAULT_RESTRICTED_MOVE_CALLS]),
-        ),
+        restrictedMoveCalls: addressAliasRestrictedMoveCalls(),
       }),
     ).resolves.toBeInstanceOf(Uint8Array)
   })

@@ -55,32 +55,45 @@ function newAddressAliasTx(
   return tx
 }
 
-const [ALIAS_PACKAGE, ALIAS_MODULE_NAME] = ADDRESS_ALIAS_MODULE.split('::')
+/** The package (normalized) and module of {@link ADDRESS_ALIAS_MODULE}. */
+const [aliasPackage = '', ALIAS_MODULE_NAME = ''] =
+  ADDRESS_ALIAS_MODULE.split('::')
+const ALIAS_PACKAGE = normalizeSuiAddress(aliasPackage)
 
-/** True for a `restrictedMoveCalls` entry naming the alias module or one of its functions. */
+/**
+ * True for a `restrictedMoveCalls` entry naming the alias module or one of its
+ * functions (`0x2::address_alias` or `0x2::address_alias::add`, with the
+ * package in short or full form). An entry with an empty package is never one.
+ */
 function isAddressAliasEntry(entry: string): boolean {
   const [pkg, module] = entry.split('::')
   return (
     pkg !== undefined &&
+    pkg !== '' &&
     module === ALIAS_MODULE_NAME &&
-    normalizeSuiAddress(pkg) === normalizeSuiAddress(ALIAS_PACKAGE ?? '')
+    normalizeSuiAddress(pkg) === ALIAS_PACKAGE
   )
 }
 
 /**
- * The client's restricted Move calls, minus `0x2::address_alias`.
+ * Restricted Move calls minus `0x2::address_alias`, to pass as
+ * `restrictedMoveCalls` when building an address alias transaction.
  *
  * From `@mysten/sui` 3, building a transaction that calls `0x2::address_alias`
  * throws unless the caller opts in (it is in `DEFAULT_RESTRICTED_MOVE_CALLS`).
- * These builders exist to make exactly those calls, so they lift that one
- * restriction and keep every other entry the client sets.
+ * The alias builders exist to make exactly those calls, so they lift that one
+ * restriction and keep every other entry.
+ *
+ * @param suiClient the client the transaction is built with; its
+ * `restrictedMoveCalls` are the starting list. Without one (an offline
+ * build), the SDK default is.
  */
 export function addressAliasRestrictedMoveCalls(
-  suiClient: ClientWithCoreApi,
+  suiClient?: ClientWithCoreApi,
 ): string[] {
   // `CoreClient` always sets it; a client that doesn't gets the SDK default.
   const restricted: readonly string[] | undefined =
-    suiClient.core.restrictedMoveCalls
+    suiClient?.core.restrictedMoveCalls
   return (restricted ?? DEFAULT_RESTRICTED_MOVE_CALLS).filter(
     (entry) => !isAddressAliasEntry(entry),
   )

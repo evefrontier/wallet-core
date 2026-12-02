@@ -1,6 +1,7 @@
 import { Transaction } from '@mysten/sui/transactions'
 import { toBase58, toBase64 } from '@mysten/sui/utils'
 import { describe, expect, it } from 'vitest'
+import { addressAliasRestrictedMoveCalls } from '#src/address-alias'
 import {
   SponsoredTransactionError,
   verifySponsoredTransactionBytes,
@@ -36,7 +37,9 @@ async function sponsoredBytes(
   tx.setGasBudget(1_000_000)
   tx.setGasPayment([ref('b')])
   build(tx)
-  return toBase64(await tx.build({ restrictedMoveCalls: [] }))
+  return toBase64(
+    await tx.build({ restrictedMoveCalls: addressAliasRestrictedMoveCalls() }),
+  )
 }
 
 const aliasAdd = (address: string) => (tx: Transaction) => {
