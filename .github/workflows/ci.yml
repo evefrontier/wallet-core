@@ -36,6 +36,22 @@ jobs:
       - name: Install Dependencies
         run: bun install --frozen-lockfile --ignore-scripts
 
+      # typedoc only supports TypeScript up to 6.0, but the project uses 7. An
+      # override in package.json gives typedoc its own TypeScript 6, and a
+      # lockfile update can drop it without failing --frozen-lockfile.
+      # TypeScript 7's package has no JS API, so typedoc then crashes on
+      # release when the Documentation workflow runs.
+      - name: Check typedoc resolves TypeScript 6
+        run: |
+          node <<'EOF'
+          const ts = require(require.resolve('typescript', { paths: ['node_modules/typedoc'] }))
+          console.log(`typedoc resolves TypeScript ${ts.version}`)
+          if (!ts.version?.startsWith('6.') || typeof ts.SyntaxKind !== 'object') {
+            console.error('::error::typedoc must resolve TypeScript 6. Check the typedoc override in package.json is applied in bun.lock ("typedoc/typescript").')
+            process.exit(1)
+          }
+          EOF
+
       - name: Lint
         run: bun run lint
 
