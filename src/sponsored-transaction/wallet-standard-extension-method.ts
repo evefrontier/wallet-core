@@ -23,7 +23,28 @@ export interface SetPowerGridInput extends SponsoredTransactionBase {
   on: boolean
 }
 
-export type SponsoredTransactionInput = UpdateMetadataInput | SetPowerGridInput
+interface ManifestCharactersInputBase {
+  /** Object id of the manifest (0x-prefixed Sui address). */
+  manifestId: string
+  /** Characters to add or remove, by item id (positive uint32). */
+  characterIds: readonly number[]
+}
+
+export interface ManifestAddCharactersInput
+  extends ManifestCharactersInputBase {
+  txAction: SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS
+}
+
+export interface ManifestRemoveCharactersInput
+  extends ManifestCharactersInputBase {
+  txAction: SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS
+}
+
+export type SponsoredTransactionInput =
+  | UpdateMetadataInput
+  | SetPowerGridInput
+  | ManifestAddCharactersInput
+  | ManifestRemoveCharactersInput
 
 export type SponsoredTransactionOutput = {
   /** The transaction digest */
