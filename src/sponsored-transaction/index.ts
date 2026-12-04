@@ -56,6 +56,12 @@
  *   entityId: '42',
  *   on: true,
  * }
+ *
+ * const addCharacters: SponsoredTransactionInput = {
+ *   txAction: SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS,
+ *   manifestId: '0x5a6b...',
+ *   characterIds: [3000010, 3000011],
+ * }
  * ```
  */
 export * from './actions'
