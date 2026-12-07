@@ -24,6 +24,20 @@ const POWER_INPUT: SponsoredTransactionInput = {
   on: true,
 }
 
+const MANIFEST_ID = `0x${'5a'.repeat(32)}`
+
+const MANIFEST_ADD_INPUT: SponsoredTransactionInput = {
+  txAction: SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS,
+  manifestId: MANIFEST_ID,
+  characterIds: [3000010, 3000011],
+}
+
+const MANIFEST_REMOVE_INPUT: SponsoredTransactionInput = {
+  txAction: SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS,
+  manifestId: MANIFEST_ID,
+  characterIds: [3000010, 3000011],
+}
+
 /** Gateway token whose `tenant` claim drives the `X-Tenant` header. */
 const TOKEN = tokenWithPayload({ tenant: 'stillness' })
 
@@ -72,7 +86,7 @@ describe('fetchUnsignedSponsoredTransaction', () => {
     expect(result).toEqual({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://gateway.example/v2/transactions/sponsored/update-metadata',
+      'https://gateway.example/v3/transactions/sponsored/assemblies/update-metadata',
       {
         method: 'POST',
         body: JSON.stringify({
@@ -105,6 +119,76 @@ describe('fetchUnsignedSponsoredTransaction', () => {
       }),
     )
   })
+
+  it('should POST the manifest-add-characters action with manifestId and characterIds', async () => {
+    const { context, fetchMock } = contextWithResponse(
+      jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+    )
+
+    await fetchUnsignedSponsoredTransaction(MANIFEST_ADD_INPUT, context)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gateway.example/v2/transactions/sponsored/manifests/add-characters',
+      expect.objectContaining({
+        body: JSON.stringify({
+          manifestId: MANIFEST_ID,
+          characterIds: [3000010, 3000011],
+        }),
+      }),
+    )
+  })
+
+  it('should POST the manifest-remove-characters action with manifestId and characterIds', async () => {
+    const { context, fetchMock } = contextWithResponse(
+      jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+    )
+
+    await fetchUnsignedSponsoredTransaction(MANIFEST_REMOVE_INPUT, context)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://gateway.example/v2/transactions/sponsored/manifests/remove-characters',
+      expect.objectContaining({
+        body: JSON.stringify({
+          manifestId: MANIFEST_ID,
+          characterIds: [3000010, 3000011],
+        }),
+      }),
+    )
+  })
+
+  it.each([
+    ['an invalid manifestId', { ...MANIFEST_ADD_INPUT, manifestId: '0x2a' }],
+    [
+      'an empty characterIds array',
+      { ...MANIFEST_ADD_INPUT, characterIds: [] },
+    ],
+    [
+      'a zero character id',
+      { ...MANIFEST_ADD_INPUT, characterIds: [3000010, 0] },
+    ],
+    ['a negative character id', { ...MANIFEST_ADD_INPUT, characterIds: [-1] }],
+    [
+      'a non-integer character id',
+      { ...MANIFEST_ADD_INPUT, characterIds: [3.5] },
+    ],
+    [
+      'a character id past u32',
+      { ...MANIFEST_ADD_INPUT, characterIds: [2 ** 32] },
+    ],
+    ['a non-array characterIds', { ...MANIFEST_ADD_INPUT, characterIds: 1 }],
+  ])(
+    'should throw invalid_input without calling fetch on %s',
+    async (_, input) => {
+      const { context, fetchMock } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(input as never, context),
+      ).rejects.toMatchObject({ code: 'invalid_input' })
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
 
   it('should send empty metadata strings so a field can be cleared', async () => {
     const { context, fetchMock } = contextWithResponse(
@@ -508,6 +592,59 @@ describe('executeSponsoredTransaction', () => {
         fetchUnsignedSponsoredTransaction(INPUT, {
           ...context,
           expectedSender: USER,
+        }),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+
+    async function manifestBytes(): Promise<string> {
+      const ref = (fill: string) => ({
+        objectId: `0x${fill.repeat(64)}`,
+        version: '1',
+        digest: toBase58(new Uint8Array(32).fill(1)),
+      })
+      const tx = new Transaction()
+      tx.setSender(USER)
+      tx.setGasOwner(`0x${'5'.repeat(64)}`)
+      tx.setGasPrice(1_000)
+      tx.setGasBudget(1_000_000)
+      tx.setGasPayment([ref('b')])
+      // A manifest add/remove MoveCall per character id, mirroring the
+      // gateway's batching for this action.
+      for (const fill of ['c', 'd']) {
+        tx.moveCall({
+          target: `${WORLD}::manifest::add_character`,
+          arguments: [tx.objectRef(ref(fill))],
+        })
+      }
+      return toBase64(await tx.build())
+    }
+
+    it('accepts a manifest-shaped transaction with multiple MoveCalls to the same world package', async () => {
+      const bcsDataB64Bytes = await manifestBytes()
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_ADD_INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [WORLD],
+        }),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+    })
+
+    it('rejects a manifest-shaped transaction whose MoveCalls target a package outside worldPackageIds', async () => {
+      const bcsDataB64Bytes = await manifestBytes()
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_REMOVE_INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [`0x${'9'.repeat(64)}`],
         }),
       ).rejects.toMatchObject({ code: 'verification_failed' })
     })

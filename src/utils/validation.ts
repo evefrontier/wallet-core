@@ -63,6 +63,27 @@ export function isPositiveSafeInteger(value: unknown): value is number {
 }
 
 /**
+ * Checks whether `value` is a non-empty array of positive safe integers, each
+ * below `upperBoundExclusive`.
+ *
+ * @param value {unknown}
+ * @param upperBoundExclusive {number}
+ * @returns {boolean} True when `value` is a non-empty array of in-range positive integers.
+ */
+export function isPositiveSafeIntegerArrayBelow(
+  value: unknown,
+  upperBoundExclusive: number,
+): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (item) => isPositiveSafeInteger(item) && item < upperBoundExclusive,
+    )
+  )
+}
+
+/**
  * Checks whether `value` is an integer in the unsigned 8-bit range.
  *
  * This is a type/serialization-shape check for values that are encoded as

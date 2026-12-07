@@ -4,6 +4,7 @@ import { TenantId } from '#src/tenant'
 import {
   isNonEmptyString,
   isObjectRecord,
+  isPositiveSafeIntegerArrayBelow,
   isUnsignedDecimalIntegerStringBelow,
 } from '#src/utils'
 import { SponsoredTransactionActions } from './actions'
@@ -22,9 +23,28 @@ const EXECUTION_STATUS_SUCCESS = 'success'
 /** Entity ids are Move `u64`s. */
 const ENTITY_ID_UPPER_BOUND = 2n ** 64n
 
+/** Manifest character ids are Move `u32`s. */
+const CHARACTER_ID_UPPER_BOUND = 2 ** 32
+
 const VALID_TX_ACTIONS = new Set<string>(
   Object.values(SponsoredTransactionActions),
 )
+
+/**
+ * Gateway path for each entity action. Paths are not uniform across actions
+ * (version, and whether the path nests under `assemblies/` or `manifests/`),
+ * so each is listed explicitly rather than derived from the action name.
+ */
+const ACTION_PATHS: Record<SponsoredTransactionActions, string> = {
+  [SponsoredTransactionActions.UPDATE_METADATA]:
+    'v3/transactions/sponsored/assemblies/update-metadata',
+  [SponsoredTransactionActions.SET_POWER_GRID]:
+    'v2/transactions/sponsored/set-power-grid',
+  [SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS]:
+    'v2/transactions/sponsored/manifests/add-characters',
+  [SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS]:
+    'v2/transactions/sponsored/manifests/remove-characters',
+}
 
 const ADDRESS_ALIAS_ACTIONS = ['enable', 'add'] as const
 const VALID_ADDRESS_ALIAS_ACTIONS = new Set<string>(ADDRESS_ALIAS_ACTIONS)
@@ -224,6 +244,17 @@ function parseUnsignedTransaction(
   }
 }
 
+/** Validates and returns `entityId`, shared by the entity-scoped actions. */
+function validatedEntityId(entityId: unknown): string {
+  if (!isUnsignedDecimalIntegerStringBelow(entityId, ENTITY_ID_UPPER_BOUND)) {
+    throw new SponsoredTransactionError(
+      'invalid_input',
+      `Entity id must be a uint64 decimal string: ${String(entityId)}`,
+    )
+  }
+  return entityId
+}
+
 /**
  * Builds the gateway request body for `input`, rejecting fields the types
  * cannot enforce for JS callers or dynamically-built inputs.
@@ -233,6 +264,7 @@ function sponsoredTransactionBody(
 ): Record<string, unknown> {
   switch (input.txAction) {
     case SponsoredTransactionActions.UPDATE_METADATA: {
+      const entityId = validatedEntityId(input.entityId)
       const metadata: unknown = input.metadata
       if (
         !isObjectRecord(metadata) ||
@@ -246,13 +278,14 @@ function sponsoredTransactionBody(
         )
       }
       return {
-        entityId: input.entityId,
+        entityId,
         name: metadata.name,
         description: metadata.description,
         url: metadata.url,
       }
     }
     case SponsoredTransactionActions.SET_POWER_GRID: {
+      const entityId = validatedEntityId(input.entityId)
       const on: unknown = input.on
       if (typeof on !== 'boolean') {
         throw new SponsoredTransactionError(
@@ -260,7 +293,26 @@ function sponsoredTransactionBody(
           'set-power-grid requires a boolean on',
         )
       }
-      return { entityId: input.entityId, on }
+      return { entityId, on }
+    }
+    case SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS:
+    case SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS: {
+      const { manifestId, characterIds } = input
+      if (!isValidSuiAddress(manifestId)) {
+        throw new SponsoredTransactionError(
+          'invalid_input',
+          'manifestId must be a valid Sui object id',
+        )
+      }
+      if (
+        !isPositiveSafeIntegerArrayBelow(characterIds, CHARACTER_ID_UPPER_BOUND)
+      ) {
+        throw new SponsoredTransactionError(
+          'invalid_input',
+          'characterIds must be a non-empty array of positive uint32 character ids',
+        )
+      }
+      return { manifestId, characterIds }
     }
   }
 }
@@ -287,18 +339,9 @@ export async function fetchUnsignedSponsoredTransaction(
       `Unknown transaction action: ${input.txAction}`,
     )
   }
-  // Gateway wants a decimal string; a number would lose precision past 2^53.
-  if (
-    !isUnsignedDecimalIntegerStringBelow(input.entityId, ENTITY_ID_UPPER_BOUND)
-  ) {
-    throw new SponsoredTransactionError(
-      'invalid_input',
-      `Entity id must be a uint64 decimal string: ${String(input.entityId)}`,
-    )
-  }
 
   const { response, raw } = await postJson(
-    `v2/transactions/sponsored/${encodeURIComponent(input.txAction)}`,
+    ACTION_PATHS[input.txAction],
     sponsoredTransactionBody(input),
     context,
   )
