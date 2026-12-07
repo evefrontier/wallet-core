@@ -4,6 +4,7 @@ import {
   isNonEmptyString,
   isObjectRecord,
   isPositiveSafeInteger,
+  isPositiveSafeIntegerArrayBelow,
   isStringArrayWithLength,
   isUint8Integer,
   isUnsignedDecimalIntegerStringBelow,
@@ -76,6 +77,20 @@ describe('Utility Functions', () => {
       expect(isPositiveSafeInteger(0)).toBe(false)
       expect(isPositiveSafeInteger(1.5)).toBe(false)
       expect(isPositiveSafeInteger(Number.MAX_SAFE_INTEGER + 1)).toBe(false)
+    })
+  })
+
+  describe('isPositiveSafeIntegerArrayBelow', () => {
+    it('should return true only for non-empty arrays of positive safe integers below the upper bound', () => {
+      const upperBound = 10
+
+      expect(isPositiveSafeIntegerArrayBelow([1, 9], upperBound)).toBe(true)
+      expect(isPositiveSafeIntegerArrayBelow([9], upperBound)).toBe(true)
+      expect(isPositiveSafeIntegerArrayBelow([], upperBound)).toBe(false)
+      expect(isPositiveSafeIntegerArrayBelow([0], upperBound)).toBe(false)
+      expect(isPositiveSafeIntegerArrayBelow([1.5], upperBound)).toBe(false)
+      expect(isPositiveSafeIntegerArrayBelow([10], upperBound)).toBe(false)
+      expect(isPositiveSafeIntegerArrayBelow('1', upperBound)).toBe(false)
     })
   })
 
