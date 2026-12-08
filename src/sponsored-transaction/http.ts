@@ -1,6 +1,11 @@
 import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils'
 import { decodeEveClaims } from '#src/jwt'
-import { TenantId } from '#src/tenant'
+import {
+  deriveEntityObjectId,
+  type EntityDerivation,
+  getTenantEntityDerivation,
+  TenantId,
+} from '#src/tenant'
 import {
   isNonEmptyString,
   isObjectRecord,
@@ -9,6 +14,7 @@ import {
 } from '#src/utils'
 import { SponsoredTransactionActions } from './actions'
 import {
+  type EntityActionTarget,
   type SponsoredTransactionExpectation,
   verifySponsoredTransactionBytes,
 } from './verify'
@@ -133,6 +139,20 @@ export interface SponsoredTransactionApiContext {
    * verification fails. Only used when `expectedSender` is set.
    */
   worldPackageIds?: readonly string[]
+  /**
+   * The world `ObjectRegistry` shared object, which entity and character
+   * object ids are derived from. Overrides the generated value for the
+   * token's tenant; needed, with `entityKeyType`, for tenants whose tier the
+   * cache does not cover yet (uat, ptu, live). Without one, entity
+   * verification fails. Only used when `expectedSender` is set.
+   */
+  objectRegistryId?: string
+  /**
+   * The type-origin tag of the world `entity_key::EntityKey`, e.g.
+   * `0x…::entity_key::EntityKey`. Overrides the MVR cache's for the token's
+   * tenant; see `objectRegistryId`.
+   */
+  entityKeyType?: string
 }
 
 /** The world packages a gateway-built transaction may call, from the token's tenant and the context. */
@@ -153,42 +173,107 @@ function worldPackageScope(context: SponsoredTransactionApiContext): {
 }
 
 /**
+ * How entity object ids are derived for the token's tenant: the context's
+ * override, else the generated value for the tenant's tier.
+ */
+function entityDerivation(
+  context: SponsoredTransactionApiContext,
+  tenantId: TenantId | undefined,
+): EntityDerivation {
+  const known =
+    tenantId !== undefined ? getTenantEntityDerivation(tenantId) : undefined
+  const objectRegistryId = context.objectRegistryId ?? known?.objectRegistryId
+  const entityKeyType = context.entityKeyType ?? known?.entityKeyType
+  if (objectRegistryId === undefined || entityKeyType === undefined) {
+    throw new SponsoredTransactionError(
+      'verification_failed',
+      'No ObjectRegistry or EntityKey type is known for this tenant; pass objectRegistryId and entityKeyType to verify entity actions',
+    )
+  }
+  return { objectRegistryId, entityKeyType }
+}
+
+/** The entity action `input` requests, on the object ids derived from it. */
+function entityActionTarget(
+  input: Exclude<
+    SponsoredTransactionInput,
+    { txAction: SponsoredTransactionActions.MANIFEST_CREATE }
+  >,
+  tenant: string,
+  derivation: EntityDerivation,
+): EntityActionTarget {
+  switch (input.txAction) {
+    case SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS:
+    case SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS:
+      return {
+        action: input.txAction,
+        manifestId: input.manifestId,
+        characterObjectIds: input.characterIds.map((id) =>
+          deriveEntityObjectId(tenant, id, derivation),
+        ),
+      }
+  }
+  const entityObjectId = deriveEntityObjectId(
+    tenant,
+    input.entityId,
+    derivation,
+  )
+  switch (input.txAction) {
+    case SponsoredTransactionActions.UPDATE_METADATA:
+      return {
+        action: input.txAction,
+        entityObjectId,
+        metadata: input.metadata,
+      }
+    case SponsoredTransactionActions.SET_POWER_GRID:
+      return { action: input.txAction, entityObjectId, on: input.on }
+    case SponsoredTransactionActions.MANIFEST_ATTACH:
+      return {
+        action: input.txAction,
+        entityObjectId,
+        manifestId: input.manifestId,
+      }
+    case SponsoredTransactionActions.MANIFEST_DETACH:
+      return { action: input.txAction, entityObjectId }
+  }
+}
+
+/**
  * What the bytes prepared for `input` must do. Creating a manifest transfers
  * its cap to the signer, which the entity-action check rejects as a transfer,
- * so it is checked against its exact shape instead. An attach must also pass
- * the requested manifest, since attaching another would hand control of the
- * entity to that manifest's roster.
+ * so it is checked against its exact shape instead. Every other action must
+ * act on the entity (or manifest and characters) derived from the request.
  */
 function inputExpectation(
   input: SponsoredTransactionInput,
   context: SponsoredTransactionApiContext,
 ): SponsoredTransactionExpectation {
+  const scope = worldPackageScope(context)
   if (input.txAction === SponsoredTransactionActions.MANIFEST_CREATE) {
-    return {
-      kind: 'manifest-create',
-      name: input.name,
-      ...worldPackageScope(context),
-    }
+    return { kind: 'manifest-create', name: input.name, ...scope }
   }
-  if (input.txAction === SponsoredTransactionActions.MANIFEST_ATTACH) {
-    return {
-      kind: 'manifest-attach',
-      manifestId: input.manifestId,
-      ...worldPackageScope(context),
-    }
+  const tenant = resolveTenant(context.getApiGatewayToken())
+  return {
+    kind: 'entity-action',
+    target: entityActionTarget(
+      input,
+      tenant,
+      entityDerivation(context, scope.tenantId),
+    ),
+    ...scope,
   }
-  return { kind: 'entity-action', ...worldPackageScope(context) }
 }
 
+/** Verifies `unsigned` when `expectedSender` is set; `expectation` is only built then. */
 function verifyIfExpected(
   unsigned: UnsignedSponsoredTransaction,
   context: SponsoredTransactionApiContext,
-  expectation: SponsoredTransactionExpectation,
+  expectation: () => SponsoredTransactionExpectation,
 ): UnsignedSponsoredTransaction {
   if (context.expectedSender !== undefined) {
     verifySponsoredTransactionBytes(unsigned.bcsDataB64Bytes, {
       sender: context.expectedSender,
-      expectation,
+      expectation: expectation(),
     })
   }
   return unsigned
@@ -428,7 +513,7 @@ export async function fetchUnsignedSponsoredTransaction(
       'Sponsored tx API',
     ),
     context,
-    inputExpectation(input, context),
+    () => inputExpectation(input, context),
   )
 }
 
@@ -554,6 +639,6 @@ export async function fetchUnsignedAddressAliasTransaction(
       'Address alias API',
     ),
     context,
-    { kind: 'address-alias', request },
+    () => ({ kind: 'address-alias', request }),
   )
 }
