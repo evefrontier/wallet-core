@@ -29,6 +29,9 @@ const CHARACTER_ID_UPPER_BOUND = 2 ** 32
 /** The service caps manifest names in bytes, since the sponsor pays to store them. */
 const MANIFEST_NAME_MAX_BYTES = 64
 
+/** Matches an unpaired UTF-16 surrogate; with `u`, a valid pair is one code point. */
+const LONE_SURROGATE = /\p{Surrogate}/u
+
 const VALID_TX_ACTIONS = new Set<string>(
   Object.values(SponsoredTransactionActions),
 )
@@ -349,13 +352,17 @@ function sponsoredTransactionBody(
     }
     case SponsoredTransactionActions.MANIFEST_CREATE: {
       const name: unknown = input.name
+      // A lone surrogate is encoded as U+FFFD by the byte count here but is
+      // not valid JSON text for the gateway, so reject it rather than count it.
       if (
         !isNonEmptyString(name) ||
+        name.trim() === '' ||
+        LONE_SURROGATE.test(name) ||
         new TextEncoder().encode(name).length > MANIFEST_NAME_MAX_BYTES
       ) {
         throw new SponsoredTransactionError(
           'invalid_input',
-          `manifest-create requires a non-empty name of at most ${MANIFEST_NAME_MAX_BYTES} UTF-8 bytes`,
+          `manifest-create requires a non-blank, well-formed name of at most ${MANIFEST_NAME_MAX_BYTES} UTF-8 bytes`,
         )
       }
       return { name }

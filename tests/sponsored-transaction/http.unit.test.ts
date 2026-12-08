@@ -242,6 +242,14 @@ describe('fetchUnsignedSponsoredTransaction', () => {
     ['an empty manifest name', { ...MANIFEST_CREATE_INPUT, name: '' }],
     ['a non-string manifest name', { ...MANIFEST_CREATE_INPUT, name: 7 }],
     [
+      'a whitespace-only manifest name',
+      { ...MANIFEST_CREATE_INPUT, name: ' \t\n' },
+    ],
+    [
+      'a manifest name with a lone surrogate',
+      { ...MANIFEST_CREATE_INPUT, name: 'a\ud800b' },
+    ],
+    [
       'a manifest name of 65 UTF-8 bytes in fewer characters',
       { ...MANIFEST_CREATE_INPUT, name: `${'é'.repeat(32)}a` },
     ],
