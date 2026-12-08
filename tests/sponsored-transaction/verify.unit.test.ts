@@ -404,6 +404,112 @@ describe('verifySponsoredTransactionBytes', () => {
     })
   })
 
+  describe('manifest-attach', () => {
+    const MANIFEST = `0x${'4'.repeat(64)}`
+    const expectation = {
+      kind: 'manifest-attach',
+      manifestId: MANIFEST,
+      worldPackageIds: [WORLD],
+    } as const
+
+    const attach =
+      ({
+        fn = 'attach_manifest',
+        manifest = MANIFEST,
+        pkg = WORLD,
+      }: {
+        fn?: string
+        manifest?: string
+        pkg?: string
+      } = {}) =>
+      (tx: Transaction) => {
+        tx.moveCall({
+          target: `${pkg}::access::${fn}`,
+          arguments: [
+            tx.objectRef(ref('f')),
+            tx.sharedObjectRef({
+              objectId: manifest,
+              initialSharedVersion: '1',
+              mutable: false,
+            }),
+          ],
+        })
+      }
+
+    it.each(['attach_manifest', 'attach_listed_manifest'])(
+      'accepts %s for the requested manifest',
+      async (fn) => {
+        const bytes = await sponsoredBytes((tx) => {
+          entityCall(tx)
+          attach({ fn })(tx)
+        })
+
+        expect(
+          verifySponsoredTransactionBytes(bytes, { sender: USER, expectation }),
+        ).toEqual({ sender: USER, gasOwner: SPONSOR })
+      },
+    )
+
+    it('accepts a requested manifest id that is not normalized', async () => {
+      const bytes = await sponsoredBytes(attach())
+
+      expect(() =>
+        verifySponsoredTransactionBytes(bytes, {
+          sender: USER,
+          expectation: { ...expectation, manifestId: `0X${'4'.repeat(64)}` },
+        }),
+      ).not.toThrow()
+    })
+
+    it.each([
+      [
+        'an attach of another manifest',
+        attach({ manifest: OTHER }),
+        /requested manifest/,
+      ],
+      ['no attach call', entityCall, /requested manifest/],
+      [
+        'a second attach call',
+        (tx: Transaction) => {
+          attach()(tx)
+          attach({ manifest: OTHER })(tx)
+        },
+        /requested manifest/,
+      ],
+      [
+        'the manifest passed as an owned object',
+        (tx: Transaction) => {
+          tx.moveCall({
+            target: `${WORLD}::access::attach_manifest`,
+            arguments: [tx.objectRef(ref('f')), tx.objectRef(ref('4'))],
+          })
+        },
+        /requested manifest/,
+      ],
+      [
+        'an attach outside the world packages',
+        attach({ pkg: `0x${'6'.repeat(64)}` }),
+        /not a world package/,
+      ],
+      [
+        'an attach with a transfer',
+        (tx: Transaction) => {
+          attach()(tx)
+          tx.transferObjects([tx.objectRef(ref('9'))], OTHER)
+        },
+        /dangerous/,
+      ],
+    ])('rejects %s', async (_, build, message) => {
+      const bytes = await sponsoredBytes(build)
+
+      expectVerificationFailure(
+        () =>
+          verifySponsoredTransactionBytes(bytes, { sender: USER, expectation }),
+        message,
+      )
+    })
+  })
+
   it('rejects undecodable bytes', () => {
     expectVerificationFailure(
       () =>

@@ -23,8 +23,8 @@ const ENTITY_FRAMEWORK_CALL_ALLOWLIST: ReadonlySet<string> = new Set<string>()
 /** What a gateway-prepared transaction is expected to do. */
 export type SponsoredTransactionExpectation =
   /**
-   * An entity action (`update-metadata`, `set-power-grid`, manifest attach,
-   * detach and character changes). Every MoveCall must target one of the
+   * An entity action (`update-metadata`, `set-power-grid`, manifest detach
+   * and character changes). Every MoveCall must target one of the
    * tenant's world packages: those the MVR cache knows for `tenantId` plus
    * any in `worldPackageIds`. Pass `worldPackageIds` for tenants whose tier
    * the cache does not cover yet; with no known ids, verification fails.
@@ -42,6 +42,17 @@ export type SponsoredTransactionExpectation =
   | {
       kind: 'manifest-create'
       name: string
+      tenantId?: TenantId
+      worldPackageIds?: readonly string[]
+    }
+  /**
+   * A manifest attach: an `entity-action` that also makes exactly one world
+   * `access::attach_manifest` or `attach_listed_manifest` call, and passes it
+   * the manifest `manifestId`. The entity it attaches to is not checked.
+   */
+  | {
+      kind: 'manifest-attach'
+      manifestId: string
       tenantId?: TenantId
       worldPackageIds?: readonly string[]
     }
@@ -186,12 +197,52 @@ function verifyManifestCreateTransaction(
   }
 }
 
-function verifyEntityTransaction(
+/** The access functions that attach a manifest; both take it as argument 1. */
+const ATTACH_MANIFEST_FUNCTIONS = new Set([
+  'attach_manifest',
+  'attach_listed_manifest',
+])
+
+function verifyManifestAttachTransaction(
   data: ReturnType<typeof decode>,
   expectation: Extract<
     SponsoredTransactionExpectation,
-    { kind: 'entity-action' }
+    { kind: 'manifest-attach' }
   >,
+): void {
+  verifyEntityTransaction(data, expectation)
+
+  const manifestId = normalizeSuiAddress(expectation.manifestId)
+  const attaches = data.commands.flatMap((command) => {
+    const moveCall = command.MoveCall
+    return moveCall?.module === 'access' &&
+      ATTACH_MANIFEST_FUNCTIONS.has(moveCall.function)
+      ? [moveCall]
+      : []
+  })
+  const [attach, ...rest] = attaches
+  const manifestArgument = attach?.arguments[1]
+  const manifestObjectId =
+    manifestArgument?.$kind === 'Input'
+      ? data.inputs[manifestArgument.Input]?.Object?.SharedObject?.objectId
+      : undefined
+  if (
+    rest.length > 0 ||
+    manifestObjectId === undefined ||
+    normalizeSuiAddress(manifestObjectId) !== manifestId
+  ) {
+    fail(
+      'Expected a single world access::attach_manifest call for the requested manifest in the sponsored transaction',
+    )
+  }
+}
+
+function verifyEntityTransaction(
+  data: ReturnType<typeof decode>,
+  expectation: {
+    tenantId?: TenantId
+    worldPackageIds?: readonly string[]
+  },
 ): void {
   const allowed = allowedWorldPackages(expectation)
 
@@ -227,6 +278,9 @@ function verifyEntityTransaction(
  *   `add` call, and `add` registers exactly the requested address;
  * - a manifest creation is a single world `manifest::new` call for the
  *   requested name whose cap is transferred to the sender;
+ * - a manifest attach is an entity action with a single world
+ *   `access::attach_manifest` or `attach_listed_manifest` call that passes
+ *   the requested manifest (the entity is not checked);
  * - an entity action calls only the tenant's world packages (plus any
  *   allow-listed `0x1`/`0x2` functions, currently none) and raises no
  *   danger-class finding from
@@ -268,6 +322,11 @@ export function verifySponsoredTransactionBytes(
 
   if (expectation.kind === 'manifest-create') {
     verifyManifestCreateTransaction(data, data.sender, expectation)
+    return { sender: data.sender, gasOwner }
+  }
+
+  if (expectation.kind === 'manifest-attach') {
+    verifyManifestAttachTransaction(data, expectation)
     return { sender: data.sender, gasOwner }
   }
 

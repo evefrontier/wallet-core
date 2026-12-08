@@ -152,7 +152,9 @@ function worldPackageScope(context: SponsoredTransactionApiContext): {
 /**
  * What the bytes prepared for `input` must do. Creating a manifest transfers
  * its cap to the signer, which the entity-action check rejects as a transfer,
- * so it is checked against its exact shape instead.
+ * so it is checked against its exact shape instead. An attach must also pass
+ * the requested manifest, since attaching another would hand control of the
+ * entity to that manifest's roster.
  */
 function inputExpectation(
   input: SponsoredTransactionInput,
@@ -162,6 +164,13 @@ function inputExpectation(
     return {
       kind: 'manifest-create',
       name: input.name,
+      ...worldPackageScope(context),
+    }
+  }
+  if (input.txAction === SponsoredTransactionActions.MANIFEST_ATTACH) {
+    return {
+      kind: 'manifest-attach',
+      manifestId: input.manifestId,
       ...worldPackageScope(context),
     }
   }

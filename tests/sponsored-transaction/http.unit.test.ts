@@ -748,6 +748,63 @@ describe('executeSponsoredTransaction', () => {
       ).rejects.toMatchObject({ code: 'verification_failed' })
     })
 
+    async function manifestAttachBytes(manifestId: string): Promise<string> {
+      const ref = (fill: string) => ({
+        objectId: `0x${fill.repeat(64)}`,
+        version: '1',
+        digest: toBase58(new Uint8Array(32).fill(1)),
+      })
+      const tx = new Transaction()
+      tx.setSender(USER)
+      tx.setGasOwner(`0x${'5'.repeat(64)}`)
+      tx.setGasPrice(1_000)
+      tx.setGasBudget(1_000_000)
+      tx.setGasPayment([ref('b')])
+      tx.moveCall({
+        target: `${WORLD}::access::attach_manifest`,
+        arguments: [
+          tx.objectRef(ref('f')),
+          tx.sharedObjectRef({
+            objectId: manifestId,
+            initialSharedVersion: '1',
+            mutable: false,
+          }),
+          tx.objectRef(ref('c')),
+        ],
+      })
+      return toBase64(await tx.build())
+    }
+
+    it('accepts a manifest-attach of the requested manifest', async () => {
+      const bcsDataB64Bytes = await manifestAttachBytes(MANIFEST_ID)
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_ATTACH_INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [WORLD],
+        }),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+    })
+
+    it('rejects a manifest-attach of another manifest', async () => {
+      const bcsDataB64Bytes = await manifestAttachBytes(`0x${'e'.repeat(64)}`)
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_ATTACH_INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [WORLD],
+        }),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+
     async function manifestBytes(): Promise<string> {
       const ref = (fill: string) => ({
         objectId: `0x${fill.repeat(64)}`,
