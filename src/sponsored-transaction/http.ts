@@ -1,4 +1,4 @@
-import { isValidSuiAddress } from '@mysten/sui/utils'
+import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils'
 import { decodeEveClaims } from '#src/jwt'
 import { TenantId } from '#src/tenant'
 import {
@@ -26,6 +26,12 @@ const ENTITY_ID_UPPER_BOUND = 2n ** 64n
 /** Manifest character ids are Move `u32`s. */
 const CHARACTER_ID_UPPER_BOUND = 2 ** 32
 
+/** The service caps manifest names in bytes, since the sponsor pays to store them. */
+const MANIFEST_NAME_MAX_BYTES = 64
+
+/** Matches an unpaired UTF-16 surrogate; with `u`, a valid pair is one code point. */
+const LONE_SURROGATE = /\p{Surrogate}/u
+
 const VALID_TX_ACTIONS = new Set<string>(
   Object.values(SponsoredTransactionActions),
 )
@@ -40,6 +46,12 @@ const ACTION_PATHS: Record<SponsoredTransactionActions, string> = {
     'v3/transactions/sponsored/assemblies/update-metadata',
   [SponsoredTransactionActions.SET_POWER_GRID]:
     'v2/transactions/sponsored/set-power-grid',
+  [SponsoredTransactionActions.MANIFEST_CREATE]:
+    'v2/transactions/sponsored/manifests/create',
+  [SponsoredTransactionActions.MANIFEST_ATTACH]:
+    'v2/transactions/sponsored/manifests/attach',
+  [SponsoredTransactionActions.MANIFEST_DETACH]:
+    'v2/transactions/sponsored/manifests/detach',
   [SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS]:
     'v2/transactions/sponsored/manifests/add-characters',
   [SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS]:
@@ -123,20 +135,49 @@ export interface SponsoredTransactionApiContext {
   worldPackageIds?: readonly string[]
 }
 
-function entityExpectation(
-  context: SponsoredTransactionApiContext,
-): SponsoredTransactionExpectation {
+/** The world packages a gateway-built transaction may call, from the token's tenant and the context. */
+function worldPackageScope(context: SponsoredTransactionApiContext): {
+  tenantId?: TenantId
+  worldPackageIds?: readonly string[]
+} {
   const tenant = resolveTenant(context.getApiGatewayToken())
   const tenantId = (Object.values(TenantId) as string[]).includes(tenant)
     ? (tenant as TenantId)
     : undefined
   return {
-    kind: 'entity-action',
     ...(tenantId !== undefined ? { tenantId } : {}),
     ...(context.worldPackageIds !== undefined
       ? { worldPackageIds: context.worldPackageIds }
       : {}),
   }
+}
+
+/**
+ * What the bytes prepared for `input` must do. Creating a manifest transfers
+ * its cap to the signer, which the entity-action check rejects as a transfer,
+ * so it is checked against its exact shape instead. An attach must also pass
+ * the requested manifest, since attaching another would hand control of the
+ * entity to that manifest's roster.
+ */
+function inputExpectation(
+  input: SponsoredTransactionInput,
+  context: SponsoredTransactionApiContext,
+): SponsoredTransactionExpectation {
+  if (input.txAction === SponsoredTransactionActions.MANIFEST_CREATE) {
+    return {
+      kind: 'manifest-create',
+      name: input.name,
+      ...worldPackageScope(context),
+    }
+  }
+  if (input.txAction === SponsoredTransactionActions.MANIFEST_ATTACH) {
+    return {
+      kind: 'manifest-attach',
+      manifestId: input.manifestId,
+      ...worldPackageScope(context),
+    }
+  }
+  return { kind: 'entity-action', ...worldPackageScope(context) }
 }
 
 function verifyIfExpected(
@@ -256,6 +297,20 @@ function validatedEntityId(entityId: unknown): string {
 }
 
 /**
+ * Validates `manifestId` and returns it normalized: the gateway accepts only a
+ * lowercase `0x` prefix, which `isValidSuiAddress` does not require.
+ */
+function validatedManifestId(manifestId: unknown): string {
+  if (typeof manifestId !== 'string' || !isValidSuiAddress(manifestId)) {
+    throw new SponsoredTransactionError(
+      'invalid_input',
+      'manifestId must be a valid Sui object id',
+    )
+  }
+  return normalizeSuiAddress(manifestId)
+}
+
+/**
  * Builds the gateway request body for `input`, rejecting fields the types
  * cannot enforce for JS callers or dynamically-built inputs.
  */
@@ -295,15 +350,34 @@ function sponsoredTransactionBody(
       }
       return { entityId, on }
     }
-    case SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS:
-    case SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS: {
-      const { manifestId, characterIds } = input
-      if (!isValidSuiAddress(manifestId)) {
+    case SponsoredTransactionActions.MANIFEST_CREATE: {
+      const name: unknown = input.name
+      // A lone surrogate is encoded as U+FFFD by the byte count here but is
+      // not valid JSON text for the gateway, so reject it rather than count it.
+      if (
+        !isNonEmptyString(name) ||
+        name.trim() === '' ||
+        LONE_SURROGATE.test(name) ||
+        new TextEncoder().encode(name).length > MANIFEST_NAME_MAX_BYTES
+      ) {
         throw new SponsoredTransactionError(
           'invalid_input',
-          'manifestId must be a valid Sui object id',
+          `manifest-create requires a non-blank, well-formed name of at most ${MANIFEST_NAME_MAX_BYTES} UTF-8 bytes`,
         )
       }
+      return { name }
+    }
+    case SponsoredTransactionActions.MANIFEST_ATTACH:
+      return {
+        entityId: validatedEntityId(input.entityId),
+        manifestId: validatedManifestId(input.manifestId),
+      }
+    case SponsoredTransactionActions.MANIFEST_DETACH:
+      return { entityId: validatedEntityId(input.entityId) }
+    case SponsoredTransactionActions.MANIFEST_ADD_CHARACTERS:
+    case SponsoredTransactionActions.MANIFEST_REMOVE_CHARACTERS: {
+      const manifestId = validatedManifestId(input.manifestId)
+      const { characterIds } = input
       if (
         !isPositiveSafeIntegerArrayBelow(characterIds, CHARACTER_ID_UPPER_BOUND)
       ) {
@@ -354,7 +428,7 @@ export async function fetchUnsignedSponsoredTransaction(
       'Sponsored tx API',
     ),
     context,
-    entityExpectation(context),
+    inputExpectation(input, context),
   )
 }
 

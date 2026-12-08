@@ -63,6 +63,38 @@
  *   characterIds: [3000010, 3000011],
  * }
  * ```
+ *
+ * ### Setting up a manifest
+ *
+ * The contract shares a new manifest inside the call that creates it, so
+ * creating, attaching and filling one are separate transactions, each
+ * prepared, signed and executed in turn:
+ *
+ * 1. `MANIFEST_CREATE` with a `name` (at most 64 UTF-8 bytes); the signer
+ *    becomes the author. Read the new manifest's id from the
+ *    `ManifestCreated` event of the executed transaction, by its digest.
+ * 2. `MANIFEST_ATTACH` with the entity's `entityId` and that `manifestId`.
+ * 3. `MANIFEST_ADD_CHARACTERS`, including the owner if they should be on it.
+ *
+ * `MANIFEST_DETACH` with an `entityId` removes the main manifest again.
+ *
+ * ```ts
+ * const create: SponsoredTransactionInput = {
+ *   txAction: SponsoredTransactionActions.MANIFEST_CREATE,
+ *   name: 'Corp members',
+ * }
+ *
+ * const attach: SponsoredTransactionInput = {
+ *   txAction: SponsoredTransactionActions.MANIFEST_ATTACH,
+ *   entityId: '42',
+ *   manifestId: '0x5a6b...',
+ * }
+ * ```
+ *
+ * The gateway returns rejections as `fetch_failed` with the problem body in
+ * `raw`: `httpStatus` 403 when the signer does not own the entity, or is
+ * neither the manifest's author nor on it, and 409 when attaching the
+ * manifest that is already attached.
  */
 export * from './actions'
 export * from './http'

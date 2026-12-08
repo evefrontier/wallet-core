@@ -1,5 +1,5 @@
 import { bcs } from '@mysten/sui/bcs'
-import { Transaction } from '@mysten/sui/transactions'
+import { type Argument, Transaction } from '@mysten/sui/transactions'
 import { normalizeSuiAddress, toBase64 } from '@mysten/sui/utils'
 import { isAddressAliasCall } from '#src/address-alias'
 import { getTenantWorldPackageIds, type TenantId } from '#src/tenant'
@@ -23,14 +23,36 @@ const ENTITY_FRAMEWORK_CALL_ALLOWLIST: ReadonlySet<string> = new Set<string>()
 /** What a gateway-prepared transaction is expected to do. */
 export type SponsoredTransactionExpectation =
   /**
-   * An entity action (`update-metadata`, `set-power-grid`). Every MoveCall
-   * must target one of the tenant's world packages: those the MVR cache
-   * knows for `tenantId` plus any in `worldPackageIds`. Pass
-   * `worldPackageIds` for tenants whose tier the cache does not cover yet;
-   * with no known ids, verification fails.
+   * An entity action (`update-metadata`, `set-power-grid`, manifest detach
+   * and character changes). Every MoveCall must target one of the
+   * tenant's world packages: those the MVR cache knows for `tenantId` plus
+   * any in `worldPackageIds`. Pass `worldPackageIds` for tenants whose tier
+   * the cache does not cover yet; with no known ids, verification fails.
    */
   | {
       kind: 'entity-action'
+      tenantId?: TenantId
+      worldPackageIds?: readonly string[]
+    }
+  /**
+   * A manifest creation named `name`: a world `manifest::new` call whose cap
+   * is transferred to the sender, and nothing else. World packages are known
+   * as for `entity-action`.
+   */
+  | {
+      kind: 'manifest-create'
+      name: string
+      tenantId?: TenantId
+      worldPackageIds?: readonly string[]
+    }
+  /**
+   * A manifest attach: an `entity-action` that also makes exactly one world
+   * `access::attach_manifest` or `attach_listed_manifest` call, and passes it
+   * the manifest `manifestId`. The entity it attaches to is not checked.
+   */
+  | {
+      kind: 'manifest-attach'
+      manifestId: string
       tenantId?: TenantId
       worldPackageIds?: readonly string[]
     }
@@ -101,13 +123,11 @@ function verifyAliasTransaction(
   return normalizeSuiAddress(request.personalAccessKeyAddress)
 }
 
-function verifyEntityTransaction(
-  data: ReturnType<typeof decode>,
-  expectation: Extract<
-    SponsoredTransactionExpectation,
-    { kind: 'entity-action' }
-  >,
-): void {
+/** The world package ids the transaction may call; fails when none are known. */
+function allowedWorldPackages(expectation: {
+  tenantId?: TenantId
+  worldPackageIds?: readonly string[]
+}): Set<string> {
   const allowed = new Set(
     [
       ...(expectation.worldPackageIds ?? []),
@@ -121,6 +141,110 @@ function verifyEntityTransaction(
       'No world package ids are known for this tenant; pass worldPackageIds to verify entity actions',
     )
   }
+  return allowed
+}
+
+/** Whether `argument` is the (first) result of the command at `commandIndex`. */
+function isResultOf(argument: Argument | undefined, commandIndex: number) {
+  return (
+    (argument?.$kind === 'Result' && argument.Result === commandIndex) ||
+    (argument?.$kind === 'NestedResult' &&
+      argument.NestedResult[0] === commandIndex &&
+      argument.NestedResult[1] === 0)
+  )
+}
+
+function verifyManifestCreateTransaction(
+  data: ReturnType<typeof decode>,
+  sender: string,
+  expectation: Extract<
+    SponsoredTransactionExpectation,
+    { kind: 'manifest-create' }
+  >,
+): void {
+  const allowed = allowedWorldPackages(expectation)
+  const [create, transfer, ...rest] = data.commands
+  const moveCall = create?.MoveCall
+  const nameArgument = moveCall?.arguments[0]
+  if (
+    rest.length > 0 ||
+    !moveCall ||
+    !allowed.has(normalizeSuiAddress(moveCall.package)) ||
+    moveCall.module !== 'manifest' ||
+    moveCall.function !== 'new' ||
+    moveCall.typeArguments.length > 0 ||
+    moveCall.arguments.length !== 1 ||
+    nameArgument?.$kind !== 'Input' ||
+    data.inputs[nameArgument.Input]?.Pure?.bytes !==
+      toBase64(bcs.string().serialize(expectation.name).toBytes())
+  ) {
+    fail(
+      'Expected a world manifest::new call for the requested name in the sponsored transaction',
+    )
+  }
+
+  const transferObjects = transfer?.TransferObjects
+  const recipient = transferObjects?.address
+  if (
+    transferObjects?.objects.length !== 1 ||
+    !isResultOf(transferObjects.objects[0], 0) ||
+    recipient?.$kind !== 'Input' ||
+    data.inputs[recipient.Input]?.Pure?.bytes !== addressPureBytes(sender)
+  ) {
+    fail(
+      'The sponsored manifest transaction does not transfer the new manifest cap to the signing account',
+    )
+  }
+}
+
+/** The access functions that attach a manifest; both take it as argument 1. */
+const ATTACH_MANIFEST_FUNCTIONS = new Set([
+  'attach_manifest',
+  'attach_listed_manifest',
+])
+
+function verifyManifestAttachTransaction(
+  data: ReturnType<typeof decode>,
+  expectation: Extract<
+    SponsoredTransactionExpectation,
+    { kind: 'manifest-attach' }
+  >,
+): void {
+  verifyEntityTransaction(data, expectation)
+
+  const manifestId = normalizeSuiAddress(expectation.manifestId)
+  const attaches = data.commands.flatMap((command) => {
+    const moveCall = command.MoveCall
+    return moveCall?.module === 'access' &&
+      ATTACH_MANIFEST_FUNCTIONS.has(moveCall.function)
+      ? [moveCall]
+      : []
+  })
+  const [attach, ...rest] = attaches
+  const manifestArgument = attach?.arguments[1]
+  const manifestObjectId =
+    manifestArgument?.$kind === 'Input'
+      ? data.inputs[manifestArgument.Input]?.Object?.SharedObject?.objectId
+      : undefined
+  if (
+    rest.length > 0 ||
+    manifestObjectId === undefined ||
+    normalizeSuiAddress(manifestObjectId) !== manifestId
+  ) {
+    fail(
+      'Expected a single world access::attach_manifest call for the requested manifest in the sponsored transaction',
+    )
+  }
+}
+
+function verifyEntityTransaction(
+  data: ReturnType<typeof decode>,
+  expectation: {
+    tenantId?: TenantId
+    worldPackageIds?: readonly string[]
+  },
+): void {
+  const allowed = allowedWorldPackages(expectation)
 
   for (const command of data.commands) {
     const moveCall = command.MoveCall
@@ -152,6 +276,11 @@ function verifyEntityTransaction(
  *   owns gas;
  * - an address alias transaction is a single `0x2::address_alias::enable` or
  *   `add` call, and `add` registers exactly the requested address;
+ * - a manifest creation is a single world `manifest::new` call for the
+ *   requested name whose cap is transferred to the sender;
+ * - a manifest attach is an entity action with a single world
+ *   `access::attach_manifest` or `attach_listed_manifest` call that passes
+ *   the requested manifest (the entity is not checked);
  * - an entity action calls only the tenant's world packages (plus any
  *   allow-listed `0x1`/`0x2` functions, currently none) and raises no
  *   danger-class finding from
@@ -189,6 +318,16 @@ export function verifySponsoredTransactionBytes(
       gasOwner,
       ...(aliasAddress !== undefined ? { aliasAddress } : {}),
     }
+  }
+
+  if (expectation.kind === 'manifest-create') {
+    verifyManifestCreateTransaction(data, data.sender, expectation)
+    return { sender: data.sender, gasOwner }
+  }
+
+  if (expectation.kind === 'manifest-attach') {
+    verifyManifestAttachTransaction(data, expectation)
+    return { sender: data.sender, gasOwner }
   }
 
   verifyEntityTransaction(data, expectation)
