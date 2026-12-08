@@ -15,6 +15,8 @@
  * - `getTenantWorldType` / `getTenantWorldPackageId` resolve per-package world
  *   types and package IDs for a tenant
  * - `EVE_PACKAGE_ID_BY_TENANT` exposes the EVE package ID lookup directly
+ * - `deriveEntityObjectId` / `getTenantEntityDerivation` derive a world
+ *   entity's object id from its item id and the tenant
  *
  * ### Quick example
  *
@@ -27,6 +29,7 @@
  * ```
  */
 
+export * from './entity'
 export { getMvrCache } from './mvr/mvrCache.generated'
 export {
   WORLD_PACKAGES,

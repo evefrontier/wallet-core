@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import {
+  deriveEntityObjectId,
+  getTenantEntityDerivation,
+  getWorldType,
+  TenantId,
+} from '#src/tenant'
+import { OBJECT_REGISTRY_IDS } from '#src/tenant/mvr/objectRegistry.generated'
+
+describe('deriveEntityObjectId', () => {
+  it('derives the id of an entity on chain', () => {
+    // A dev-tier Entity on testnet: its `key` and its object id.
+    const derivation = {
+      objectRegistryId: OBJECT_REGISTRY_IDS.dev ?? '',
+      entityKeyType: getWorldType('dev', 'core::entity_key::EntityKey'),
+    }
+
+    expect(
+      deriveEntityObjectId(
+        'ec2amaz-5bq3en5-integration-test-ab485045',
+        '1000000011355',
+        derivation,
+      ),
+    ).toBe('0x0054e436ae3b7a92ec8623ed77d0c97b481fa749b844e541057d6dcdfe1651f7')
+  })
+
+  it('accepts the item id as a number, bigint or string', () => {
+    const derivation = getTenantEntityDerivation(TenantId.TAUCETI)
+    expect(derivation).toBeDefined()
+    if (!derivation) return
+
+    const expected = deriveEntityObjectId('tauceti', '42', derivation)
+    expect(deriveEntityObjectId('tauceti', 42, derivation)).toBe(expected)
+    expect(deriveEntityObjectId('tauceti', 42n, derivation)).toBe(expected)
+  })
+
+  it('depends on the tenant', () => {
+    const derivation = getTenantEntityDerivation(TenantId.TAUCETI)
+    if (!derivation) throw new Error('tauceti has no derivation')
+
+    expect(deriveEntityObjectId('tauceti', 42, derivation)).not.toBe(
+      deriveEntityObjectId('tiaki', 42, derivation),
+    )
+  })
+})
+
+describe('getTenantEntityDerivation', () => {
+  it("uses the generated ObjectRegistry and EntityKey type of the tenant's tier", () => {
+    expect(getTenantEntityDerivation(TenantId.TAUCETI)).toEqual({
+      objectRegistryId: OBJECT_REGISTRY_IDS.test,
+      entityKeyType: getWorldType('test', 'core::entity_key::EntityKey'),
+    })
+  })
+
+  it.each([TenantId.STILLNESS, TenantId.LIMINALITY, TenantId.UTOPIA])(
+    'is undefined for %s, whose tier the cache does not cover',
+    (tenant) => {
+      expect(getTenantEntityDerivation(tenant)).toBeUndefined()
+    },
+  )
+})

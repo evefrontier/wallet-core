@@ -5,7 +5,9 @@
  *
  * - confirms the id is a Move package;
  * - confirms every cached type for that package (`name::module::Type` →
- *   `0x…::module::Type`) matches the package's on-chain type-origin table.
+ *   `0x…::module::Type`) matches the package's on-chain type-origin table;
+ * - confirms every generated ObjectRegistry id is a shared object of the
+ *   tier's cached ObjectRegistry type.
  *
  * Limitation: it trusts MVR's name → latest package id mapping (the cache's
  * `packages` block) and verifies everything derived from it. A package with no
@@ -15,6 +17,7 @@
  */
 import { normalizeSuiAddress } from '@mysten/sui/utils'
 import { getMvrCache } from '../src/tenant/mvr/mvrCache.generated'
+import { OBJECT_REGISTRY_IDS } from '../src/tenant/mvr/objectRegistry.generated'
 
 const GRAPHQL_URL =
   process.env.SUI_GRAPHQL_URL ?? 'https://graphql.testnet.sui.io/graphql'
@@ -66,6 +69,42 @@ async function fetchTypeOrigins(id: string): Promise<TypeOrigin[] | null> {
   }
   if (body.errors) throw new Error(JSON.stringify(body.errors))
   return body.data?.object?.asMovePackage?.typeOrigins ?? null
+}
+
+async function fetchObjectType(
+  id: string,
+): Promise<{ type?: string; shared: boolean } | null> {
+  const response = await fetchWithRetry({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      query: `query ($id: SuiAddress!) {
+        object(address: $id) { owner { __typename } asMoveObject { contents { type { repr } } } }
+      }`,
+      variables: { id },
+    }),
+  })
+  if (!response.ok) {
+    throw new Error(`GraphQL ${response.status} ${response.statusText}`)
+  }
+  const body = (await response.json()) as {
+    data?: {
+      object?: {
+        owner?: { __typename: string } | null
+        asMoveObject?: { contents?: { type?: { repr: string } } } | null
+      } | null
+    }
+    errors?: unknown
+  }
+  if (body.errors) throw new Error(JSON.stringify(body.errors))
+  const object = body.data?.object
+  if (!object) return null
+  return {
+    ...(object.asMoveObject?.contents?.type?.repr !== undefined
+      ? { type: object.asMoveObject.contents.type.repr }
+      : {}),
+    shared: object.owner?.__typename === 'Shared',
+  }
 }
 
 const problems: string[] = []
@@ -122,6 +161,23 @@ for (const name of untied) {
   if (process.env.GITHUB_ACTIONS) console.log(`::warning::${message}`)
 }
 
+const registries = Object.entries(OBJECT_REGISTRY_IDS)
+for (const [tier, id] of registries) {
+  const core = tier === 'live' ? 'world-core' : `world-core-${tier}`
+  const tag =
+    cache.types[`@evefrontier/${core}::object_registry::ObjectRegistry`]
+  const object = await fetchObjectType(id)
+  if (!tag) {
+    problems.push(`${tier}: ObjectRegistry ${id} has no cached type`)
+  } else if (!object?.type || !object.shared) {
+    problems.push(`${tier}: ObjectRegistry ${id} is not a shared object`)
+  } else if (object.type !== tag) {
+    problems.push(
+      `${tier}: ObjectRegistry ${id} is a ${object.type}, not ${tag}`,
+    )
+  }
+}
+
 if (problems.length > 0) {
   console.error(`verify-mvr-cache: ${problems.length} problem(s)`)
   for (const problem of problems) console.error(`  - ${problem}`)
@@ -129,5 +185,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `verify-mvr-cache: ${originsByName.size} packages and ${checked} types match the chain`,
+  `verify-mvr-cache: ${originsByName.size} packages, ${checked} types and ${registries.length} object registries match the chain`,
 )
