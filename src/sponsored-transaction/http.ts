@@ -179,6 +179,7 @@ function worldPackageScope(context: SponsoredTransactionApiContext): {
 function entityDerivation(
   context: SponsoredTransactionApiContext,
   tenantId: TenantId | undefined,
+  tenant: string,
 ): EntityDerivation {
   const known =
     tenantId !== undefined ? getTenantEntityDerivation(tenantId) : undefined
@@ -187,7 +188,7 @@ function entityDerivation(
   if (objectRegistryId === undefined || entityKeyType === undefined) {
     throw new SponsoredTransactionError(
       'verification_failed',
-      'No ObjectRegistry or EntityKey type is known for this tenant; pass objectRegistryId and entityKeyType to verify entity actions',
+      `No ObjectRegistry or EntityKey type is known for tenant "${tenant}"; pass objectRegistryId and entityKeyType to verify entity actions`,
     )
   }
   return { objectRegistryId, entityKeyType }
@@ -258,22 +259,25 @@ function inputExpectation(
     target: entityActionTarget(
       input,
       tenant,
-      entityDerivation(context, scope.tenantId),
+      entityDerivation(context, scope.tenantId, tenant),
     ),
     ...scope,
   }
 }
 
-/** Verifies `unsigned` when `expectedSender` is set; `expectation` is only built then. */
+/**
+ * Verifies `unsigned` when `expectedSender` is set. Build `expectation` before
+ * the gateway request, so a missing override fails without a round-trip.
+ */
 function verifyIfExpected(
   unsigned: UnsignedSponsoredTransaction,
   context: SponsoredTransactionApiContext,
-  expectation: () => SponsoredTransactionExpectation,
+  expectation: SponsoredTransactionExpectation | undefined,
 ): UnsignedSponsoredTransaction {
-  if (context.expectedSender !== undefined) {
+  if (context.expectedSender !== undefined && expectation !== undefined) {
     verifySponsoredTransactionBytes(unsigned.bcsDataB64Bytes, {
       sender: context.expectedSender,
-      expectation: expectation(),
+      expectation,
     })
   }
   return unsigned
@@ -499,9 +503,15 @@ export async function fetchUnsignedSponsoredTransaction(
     )
   }
 
+  const body = sponsoredTransactionBody(input)
+  const expectation =
+    context.expectedSender !== undefined
+      ? inputExpectation(input, context)
+      : undefined
+
   const { response, raw } = await postJson(
     ACTION_PATHS[input.txAction],
-    sponsoredTransactionBody(input),
+    body,
     context,
   )
 
@@ -513,7 +523,7 @@ export async function fetchUnsignedSponsoredTransaction(
       'Sponsored tx API',
     ),
     context,
-    () => inputExpectation(input, context),
+    expectation,
   )
 }
 
@@ -639,6 +649,6 @@ export async function fetchUnsignedAddressAliasTransaction(
       'Address alias API',
     ),
     context,
-    () => ({ kind: 'address-alias', request }),
+    { kind: 'address-alias', request },
   )
 }

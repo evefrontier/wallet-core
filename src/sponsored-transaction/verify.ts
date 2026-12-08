@@ -280,13 +280,34 @@ const REQUEST_FRAME_CALLS: ReadonlySet<string> = new Set([
 
 /**
  * Where the caller's own character may be passed as a mutable shared object.
- * Its item id is not known here, so it is pinned by position instead.
+ * Its item id is not known here, so the positions are fixed and every one of
+ * them must pass the same object: the first one seen is the caller's
+ * character.
  */
 const ACTING_CHARACTER_ARGUMENTS: ReadonlySet<string> = new Set([
   'entity::borrow_access#0',
   'entity::return_access#0',
   'access::attach_listed_manifest#2',
 ])
+
+/**
+ * The only places a request frame call takes an owned or receiving object:
+ * the owner's access cap and its receiving ticket, and the listed character's
+ * cap. Anywhere else the signer's own objects would be handed to a world call.
+ */
+const FRAME_OWNED_ARGUMENTS: ReadonlySet<string> = new Set([
+  'entity::borrow_access#1',
+  'entity::borrow_access#2',
+  'manifest::verify_character#3',
+])
+
+/**
+ * The key a frame call is counted under: each is allowed at most once per
+ * transaction, and the two owner checks share one slot.
+ */
+function frameCallKey(name: string): string {
+  return name.endsWith('::verify_owner') ? 'verify_owner' : name
+}
 
 type TransactionData = ReturnType<typeof decode>
 type MoveCallData = NonNullable<TransactionData['commands'][number]['MoveCall']>
@@ -374,6 +395,8 @@ function verifyEntityTransaction(
     'entityObjectId' in target ? target.entityObjectId : target.manifestId,
   )
   const actionCalls: MoveCallData[] = []
+  const frameCalls = new Map<string, number>()
+  let actingCharacter: string | undefined
 
   for (const command of data.commands) {
     const moveCall = command.MoveCall
@@ -401,19 +424,63 @@ function verifyEntityTransaction(
     } else if (!isAllowedFrameworkCall && !REQUEST_FRAME_CALLS.has(name)) {
       fail(`The sponsored ${target.action} transaction also calls ${name}`)
     }
+    const isFrameCall = !isActionCall && REQUEST_FRAME_CALLS.has(name)
+    if (isFrameCall) {
+      const key = frameCallKey(name)
+      frameCalls.set(key, (frameCalls.get(key) ?? 0) + 1)
+    }
 
-    // Only the requested object, and the caller's character where the
-    // gateway passes it, may be changed.
     moveCall.arguments.forEach((argument, index) => {
       if (argument.$kind !== 'Input') return
-      const shared = data.inputs[argument.Input]?.Object?.SharedObject
+      const object = data.inputs[argument.Input]?.Object
+
+      // A frame call only takes the caller's owned objects where the gateway
+      // passes them.
+      if (
+        isFrameCall &&
+        (object?.ImmOrOwnedObject || object?.Receiving) &&
+        !FRAME_OWNED_ARGUMENTS.has(`${name}#${index}`)
+      ) {
+        fail(
+          `The sponsored ${target.action} transaction passes an owned object to ${name}`,
+        )
+      }
+
+      // Only the requested object, and the caller's character where the
+      // gateway passes it, may be changed.
+      const shared = object?.SharedObject
       if (!shared?.mutable) return
-      if (normalizeSuiAddress(shared.objectId) === targetObjectId) return
-      if (ACTING_CHARACTER_ARGUMENTS.has(`${name}#${index}`)) return
+      const objectId = normalizeSuiAddress(shared.objectId)
+      if (objectId === targetObjectId) return
+      if (ACTING_CHARACTER_ARGUMENTS.has(`${name}#${index}`)) {
+        actingCharacter ??= objectId
+        if (objectId === actingCharacter) return
+        fail(
+          `The sponsored ${target.action} transaction passes ${shared.objectId} as the caller's character, but ${actingCharacter} was already passed as it`,
+        )
+      }
       fail(
         `The sponsored ${target.action} transaction changes ${shared.objectId}, which is not the requested object`,
       )
     })
+  }
+
+  // The gateway wraps an action in each frame call at most once, and every
+  // borrowed access is returned.
+  for (const [key, count] of frameCalls) {
+    if (count > 1) {
+      fail(
+        `The sponsored ${target.action} transaction calls ${key} ${count} times`,
+      )
+    }
+  }
+  if (
+    (frameCalls.get('entity::borrow_access') ?? 0) !==
+    (frameCalls.get('entity::return_access') ?? 0)
+  ) {
+    fail(
+      `The sponsored ${target.action} transaction does not return the access it borrows`,
+    )
   }
 
   const [call, ...rest] = actionCalls

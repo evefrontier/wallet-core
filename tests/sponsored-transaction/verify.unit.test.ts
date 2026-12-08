@@ -784,6 +784,73 @@ describe('verifySponsoredTransactionBytes', () => {
         DETACH_TARGET,
         /single world access::detach_manifest/,
       ],
+      [
+        'a second character as the caller',
+        (tx) => {
+          const entity = shared(tx, ENTITY)
+          const borrowed = tx.moveCall({
+            target: `${WORLD}::entity::borrow_access`,
+            arguments: [
+              shared(tx, CHARACTER),
+              tx.objectRef(ref('c')),
+              tx.receivingRef(ref('d')),
+            ],
+          })
+          detach()(tx, entity, shared(tx, CHARACTER))
+          tx.moveCall({
+            target: `${WORLD}::entity::return_access`,
+            arguments: [
+              shared(tx, OTHER),
+              borrowed[0] as TransactionArgument,
+              borrowed[1] as TransactionArgument,
+            ],
+          })
+        },
+        DETACH_TARGET,
+        /as the caller's character/,
+      ],
+      [
+        'a repeated frame call',
+        ownerRequest((tx, entity, character) => {
+          const request = detach()(tx, entity, character)
+          tx.moveCall({
+            target: `${WORLD}::entity::complete_request`,
+            arguments: [entity, request],
+          })
+          return request
+        }),
+        DETACH_TARGET,
+        /calls entity::complete_request 2 times/,
+      ],
+      [
+        'an owned object passed to a frame call',
+        ownerRequest((tx, entity, character) => {
+          tx.moveCall({
+            target: `${WORLD}::entity::interact`,
+            arguments: [entity, tx.objectRef(ref('9'))],
+          })
+          return detach()(tx, entity, character)
+        }),
+        DETACH_TARGET,
+        /passes an owned object to entity::interact/,
+      ],
+      [
+        'access that is borrowed and not returned',
+        (tx) => {
+          const entity = shared(tx, ENTITY)
+          tx.moveCall({
+            target: `${WORLD}::entity::borrow_access`,
+            arguments: [
+              shared(tx, CHARACTER),
+              tx.objectRef(ref('c')),
+              tx.receivingRef(ref('d')),
+            ],
+          })
+          detach()(tx, entity, shared(tx, CHARACTER))
+        },
+        DETACH_TARGET,
+        /does not return the access it borrows/,
+      ],
     ])('rejects %s', async (_, build, target, message) => {
       const bytes = await sponsoredBytes(build)
 

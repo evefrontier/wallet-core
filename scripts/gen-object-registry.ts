@@ -69,12 +69,26 @@ function registryMvrType(tier: string): string {
   return `@evefrontier/${core}::object_registry::ObjectRegistry`
 }
 
+/**
+ * Tiers whose world is not yet in the MVR cache, so have no registry to find.
+ * Any other tier with no cached `ObjectRegistry` type is a problem: a partial
+ * cache or a renamed type would otherwise drop it from the output silently.
+ */
+const UNCOVERED_TIERS: ReadonlySet<string> = new Set(['uat', 'ptu', 'live'])
+
 const problems: string[] = []
 const ids: [string, string][] = []
 
 for (const tier of WORLD_SCAN_TIERS) {
   const tag = cache.types[registryMvrType(tier)]
-  if (!tag) continue
+  if (!tag) {
+    if (!UNCOVERED_TIERS.has(tier)) {
+      problems.push(
+        `${tier}: no cached ${registryMvrType(tier)}; regenerate the MVR cache, or add the tier to UNCOVERED_TIERS`,
+      )
+    }
+    continue
+  }
   const nodes = await fetchObjectsOfType(tag)
   const [registry, ...others] = nodes
   if (!registry || others.length > 0) {

@@ -882,6 +882,25 @@ describe('executeSponsoredTransaction', () => {
       })
     })
 
+    it('fails before calling the gateway when no ObjectRegistry is known', async () => {
+      const { context, fetchMock } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+        TOKEN,
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_DETACH_INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [WORLD],
+        }),
+      ).rejects.toMatchObject({
+        code: 'verification_failed',
+        message: expect.stringMatching(/tenant "stillness".*objectRegistryId/),
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
     it('fails closed for a tenant with no cached world ids and none supplied', async () => {
       const entity = deriveEntityObjectId('stillness', '42', OVERRIDE)
       const bcsDataB64Bytes = await detachBytes(WORLD, entity)

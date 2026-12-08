@@ -161,6 +161,12 @@ for (const name of untied) {
   if (process.env.GITHUB_ACTIONS) console.log(`::warning::${message}`)
 }
 
+/** Normalizes the package address of `0x…::module::Type`, which GraphQL may shorten. */
+function normalizeTypeTag(tag: string): string {
+  const [address, ...rest] = tag.split('::')
+  return [normalizeSuiAddress(address ?? ''), ...rest].join('::')
+}
+
 const registries = Object.entries(OBJECT_REGISTRY_IDS)
 for (const [tier, id] of registries) {
   const core = tier === 'live' ? 'world-core' : `world-core-${tier}`
@@ -171,7 +177,7 @@ for (const [tier, id] of registries) {
     problems.push(`${tier}: ObjectRegistry ${id} has no cached type`)
   } else if (!object?.type || !object.shared) {
     problems.push(`${tier}: ObjectRegistry ${id} is not a shared object`)
-  } else if (object.type !== tag) {
+  } else if (normalizeTypeTag(object.type) !== normalizeTypeTag(tag)) {
     problems.push(
       `${tier}: ObjectRegistry ${id} is a ${object.type}, not ${tag}`,
     )
