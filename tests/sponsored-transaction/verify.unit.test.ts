@@ -293,6 +293,117 @@ describe('verifySponsoredTransactionBytes', () => {
     })
   })
 
+  describe('manifest-create', () => {
+    const NAME = 'Corp members'
+    const expectation = {
+      kind: 'manifest-create',
+      name: NAME,
+      worldPackageIds: [WORLD],
+    } as const
+
+    /** The gateway's shape: `manifest::new(name)`, cap transferred to `recipient`. */
+    const createManifest =
+      ({
+        pkg = WORLD,
+        fn = 'new',
+        name = NAME,
+        recipient = USER,
+      }: {
+        pkg?: string
+        fn?: string
+        name?: string
+        recipient?: string
+      } = {}) =>
+      (tx: Transaction) => {
+        const cap = tx.moveCall({
+          target: `${pkg}::manifest::${fn}`,
+          arguments: [tx.pure.string(name)],
+        })
+        tx.transferObjects([cap], recipient)
+      }
+
+    it('accepts the gateway shape for the requested name', async () => {
+      const bytes = await sponsoredBytes(createManifest())
+
+      expect(
+        verifySponsoredTransactionBytes(bytes, { sender: USER, expectation }),
+      ).toEqual({ sender: USER, gasOwner: SPONSOR })
+    })
+
+    it.each([
+      [
+        'a transfer of the cap to another address',
+        createManifest({ recipient: OTHER }),
+        /transfer the new manifest cap/,
+      ],
+      ['a different name', createManifest({ name: 'Other' }), /manifest::new/],
+      [
+        'a call into a package that is not a world package',
+        createManifest({ pkg: `0x${'6'.repeat(64)}` }),
+        /manifest::new/,
+      ],
+      [
+        'a different manifest function',
+        createManifest({ fn: 'rename' }),
+        /manifest::new/,
+      ],
+      [
+        'an extra command',
+        (tx: Transaction) => {
+          createManifest()(tx)
+          tx.transferObjects([tx.objectRef(ref('9'))], USER)
+        },
+        /manifest::new/,
+      ],
+      [
+        'a transfer of another object',
+        (tx: Transaction) => {
+          tx.moveCall({
+            target: `${WORLD}::manifest::new`,
+            arguments: [tx.pure.string(NAME)],
+          })
+          tx.transferObjects([tx.objectRef(ref('9'))], USER)
+        },
+        /transfer the new manifest cap/,
+      ],
+      [
+        'a missing transfer',
+        (tx: Transaction) => {
+          tx.moveCall({
+            target: `${WORLD}::manifest::new`,
+            arguments: [tx.pure.string(NAME)],
+          })
+        },
+        /transfer the new manifest cap/,
+      ],
+    ])('rejects %s', async (_, build, message) => {
+      const bytes = await sponsoredBytes(build)
+
+      expectVerificationFailure(
+        () =>
+          verifySponsoredTransactionBytes(bytes, { sender: USER, expectation }),
+        message,
+      )
+    })
+
+    it('fails closed when no world package ids are known', async () => {
+      const bytes = await sponsoredBytes(createManifest())
+
+      expectVerificationFailure(
+        () =>
+          verifySponsoredTransactionBytes(bytes, {
+            sender: USER,
+            expectation: {
+              kind: 'manifest-create',
+              name: NAME,
+              tenantId: TenantId.STILLNESS,
+            },
+          }),
+        /No world package ids/,
+      )
+    })
+  })
+
   it('rejects undecodable bytes', () => {
     expectVerificationFailure(
       () =>

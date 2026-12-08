@@ -38,6 +38,22 @@ const MANIFEST_REMOVE_INPUT: SponsoredTransactionInput = {
   characterIds: [3000010, 3000011],
 }
 
+const MANIFEST_CREATE_INPUT: SponsoredTransactionInput = {
+  txAction: SponsoredTransactionActions.MANIFEST_CREATE,
+  name: 'Corp members',
+}
+
+const MANIFEST_ATTACH_INPUT: SponsoredTransactionInput = {
+  txAction: SponsoredTransactionActions.MANIFEST_ATTACH,
+  entityId: '42',
+  manifestId: MANIFEST_ID,
+}
+
+const MANIFEST_DETACH_INPUT: SponsoredTransactionInput = {
+  txAction: SponsoredTransactionActions.MANIFEST_DETACH,
+  entityId: '42',
+}
+
 /** Gateway token whose `tenant` claim drives the `X-Tenant` header. */
 const TOKEN = tokenWithPayload({ tenant: 'stillness' })
 
@@ -157,6 +173,91 @@ describe('fetchUnsignedSponsoredTransaction', () => {
   })
 
   it.each([
+    [
+      'manifest-create',
+      MANIFEST_CREATE_INPUT,
+      'manifests/create',
+      { name: 'Corp members' },
+    ],
+    [
+      'manifest-attach',
+      MANIFEST_ATTACH_INPUT,
+      'manifests/attach',
+      { entityId: '42', manifestId: MANIFEST_ID },
+    ],
+    [
+      'manifest-detach',
+      MANIFEST_DETACH_INPUT,
+      'manifests/detach',
+      { entityId: '42' },
+    ],
+  ])('should POST the %s action', async (_, input, path, body) => {
+    const { context, fetchMock } = contextWithResponse(
+      jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+    )
+
+    await fetchUnsignedSponsoredTransaction(input, context)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `https://gateway.example/v2/transactions/sponsored/${path}`,
+      expect.objectContaining({ body: JSON.stringify(body) }),
+    )
+  })
+
+  it('should accept a manifest name of exactly 64 UTF-8 bytes', async () => {
+    const { context, fetchMock } = contextWithResponse(
+      jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+    )
+    const name = 'é'.repeat(32)
+
+    await fetchUnsignedSponsoredTransaction(
+      { ...MANIFEST_CREATE_INPUT, name },
+      context,
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ body: JSON.stringify({ name }) }),
+    )
+  })
+
+  it.each([
+    ['manifest-attach', MANIFEST_ATTACH_INPUT],
+    ['manifest-add-characters', MANIFEST_ADD_INPUT],
+  ])('should send a normalized manifestId for %s', async (_, input) => {
+    const { context, fetchMock } = contextWithResponse(
+      jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+    )
+
+    await fetchUnsignedSponsoredTransaction(
+      { ...input, manifestId: `0X${'5A'.repeat(32)}` } as never,
+      context,
+    )
+
+    const body = JSON.parse(fetchMock.mock.calls[0]?.[1].body)
+    expect(body.manifestId).toBe(MANIFEST_ID)
+  })
+
+  it.each([
+    ['an empty manifest name', { ...MANIFEST_CREATE_INPUT, name: '' }],
+    ['a non-string manifest name', { ...MANIFEST_CREATE_INPUT, name: 7 }],
+    [
+      'a manifest name of 65 UTF-8 bytes in fewer characters',
+      { ...MANIFEST_CREATE_INPUT, name: `${'é'.repeat(32)}a` },
+    ],
+    ['an attach without entityId', { ...MANIFEST_ATTACH_INPUT, entityId: '' }],
+    [
+      'an attach with an invalid manifestId',
+      { ...MANIFEST_ATTACH_INPUT, manifestId: '0x2a' },
+    ],
+    [
+      'an attach with a non-string manifestId',
+      { ...MANIFEST_ATTACH_INPUT, manifestId: 42 },
+    ],
+    [
+      'a detach with an entityId past u64',
+      { ...MANIFEST_DETACH_INPUT, entityId: '18446744073709551616' },
+    ],
     ['an invalid manifestId', { ...MANIFEST_ADD_INPUT, manifestId: '0x2a' }],
     [
       'an empty characterIds array',
@@ -592,6 +693,57 @@ describe('executeSponsoredTransaction', () => {
         fetchUnsignedSponsoredTransaction(INPUT, {
           ...context,
           expectedSender: USER,
+        }),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+
+    async function manifestCreateBytes(recipient: string): Promise<string> {
+      const tx = new Transaction()
+      tx.setSender(USER)
+      tx.setGasOwner(`0x${'5'.repeat(64)}`)
+      tx.setGasPrice(1_000)
+      tx.setGasBudget(1_000_000)
+      tx.setGasPayment([
+        {
+          objectId: `0x${'b'.repeat(64)}`,
+          version: '1',
+          digest: toBase58(new Uint8Array(32).fill(1)),
+        },
+      ])
+      const cap = tx.moveCall({
+        target: `${WORLD}::manifest::new`,
+        arguments: [tx.pure.string('Corp members')],
+      })
+      tx.transferObjects([cap], recipient)
+      return toBase64(await tx.build())
+    }
+
+    it('accepts a manifest-create whose cap goes to the expected sender', async () => {
+      const bcsDataB64Bytes = await manifestCreateBytes(USER)
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_CREATE_INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [WORLD],
+        }),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+    })
+
+    it('rejects a manifest-create whose cap goes elsewhere', async () => {
+      const bcsDataB64Bytes = await manifestCreateBytes(`0x${'e'.repeat(64)}`)
+      const { context } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_CREATE_INPUT, {
+          ...context,
+          expectedSender: USER,
+          worldPackageIds: [WORLD],
         }),
       ).rejects.toMatchObject({ code: 'verification_failed' })
     })
