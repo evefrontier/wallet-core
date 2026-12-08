@@ -1,4 +1,4 @@
-import { Transaction } from '@mysten/sui/transactions'
+import { Transaction, type TransactionArgument } from '@mysten/sui/transactions'
 import { toBase58, toBase64 } from '@mysten/sui/utils'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -10,6 +10,13 @@ import {
   SponsoredTransactionError,
   type SponsoredTransactionInput,
 } from '#src/sponsored-transaction'
+import {
+  deriveEntityObjectId,
+  type EntityDerivation,
+  getTenantEntityDerivation,
+  getTenantWorldPackageIds,
+  TenantId,
+} from '#src/tenant'
 import { tokenWithPayload } from '../jwt/test-tokens'
 
 const INPUT: SponsoredTransactionInput = {
@@ -656,213 +663,299 @@ describe('executeSponsoredTransaction', () => {
   describe('automatic entity-action verification', () => {
     const USER = `0x${'a'.repeat(64)}`
     const WORLD = `0x${'7'.repeat(64)}`
+    const TAUCETI_TOKEN = tokenWithPayload({ tenant: 'tauceti' })
+    const TAUCETI_WORLD = getTenantWorldPackageIds(TenantId.TAUCETI)[0] ?? ''
+    const TAUCETI_DERIVATION = getTenantEntityDerivation(
+      TenantId.TAUCETI,
+    ) as EntityDerivation
+    const OVERRIDE: EntityDerivation = {
+      objectRegistryId: `0x${'9'.repeat(64)}`,
+      entityKeyType: `${WORLD}::entity_key::EntityKey`,
+    }
 
-    async function entityBytes(): Promise<string> {
-      const ref = (fill: string) => ({
-        objectId: `0x${fill.repeat(64)}`,
-        version: '1',
-        digest: toBase58(new Uint8Array(32).fill(1)),
-      })
+    const ref = (fill: string) => ({
+      objectId: `0x${fill.repeat(64)}`,
+      version: '1',
+      digest: toBase58(new Uint8Array(32).fill(1)),
+    })
+
+    const shared = (tx: Transaction, objectId: string, mutable = true) =>
+      tx.sharedObjectRef({ objectId, initialSharedVersion: '1', mutable })
+
+    async function sponsored(
+      build: (tx: Transaction) => void,
+    ): Promise<string> {
       const tx = new Transaction()
       tx.setSender(USER)
       tx.setGasOwner(`0x${'5'.repeat(64)}`)
       tx.setGasPrice(1_000)
       tx.setGasBudget(1_000_000)
       tx.setGasPayment([ref('b')])
-      tx.moveCall({
-        target: `${WORLD}::metadata::edit`,
-        arguments: [tx.objectRef(ref('f'))],
-      })
+      build(tx)
       return toBase64(await tx.build())
     }
 
-    it('accepts world calls when worldPackageIds names the package', async () => {
-      const bcsDataB64Bytes = await entityBytes()
+    /** The gateway's owner request on `entityObjectId` (`prepareOwnerRequest`). */
+    const ownerRequestBytes = (
+      pkg: string,
+      entityObjectId: string,
+      action: (
+        tx: Transaction,
+        entity: ReturnType<typeof shared>,
+      ) => TransactionArgument,
+    ) =>
+      sponsored((tx) => {
+        const entity = shared(tx, entityObjectId)
+        const character = shared(tx, `0x${'2'.repeat(64)}`)
+        const borrowed = tx.moveCall({
+          target: `${pkg}::entity::borrow_access`,
+          arguments: [
+            character,
+            tx.objectRef(ref('c')),
+            tx.receivingRef(ref('d')),
+          ],
+        })
+        const cap = borrowed[0] as TransactionArgument
+        const receipt = borrowed[1] as TransactionArgument
+        const request = action(tx, entity)
+        tx.moveCall({
+          target: `${pkg}::entity::verify_owner`,
+          arguments: [entity, request, cap],
+        })
+        tx.moveCall({
+          target: `${pkg}::entity::complete_request`,
+          arguments: [entity, request],
+        })
+        tx.moveCall({
+          target: `${pkg}::entity::return_access`,
+          arguments: [character, cap, receipt],
+        })
+      })
+
+    const detachBytes = (pkg: string, entityObjectId: string) =>
+      ownerRequestBytes(pkg, entityObjectId, (tx, entity) =>
+        tx.moveCall({
+          target: `${pkg}::access::detach_manifest`,
+          arguments: [entity],
+        }),
+      )
+
+    const attachBytes = (entityObjectId: string, manifestId: string) =>
+      ownerRequestBytes(TAUCETI_WORLD, entityObjectId, (tx, entity) =>
+        tx.moveCall({
+          target: `${TAUCETI_WORLD}::access::attach_manifest`,
+          arguments: [
+            entity,
+            shared(tx, manifestId, false),
+            tx.objectRef(ref('e')),
+          ],
+        }),
+      )
+
+    const addCharactersBytes = (characterObjectIds: string[]) =>
+      sponsored((tx) => {
+        const value = tx.pure.vector('address', characterObjectIds)
+        tx.moveCall({
+          target: `${TAUCETI_WORLD}::manifest::add_characters`,
+          arguments: [shared(tx, MANIFEST_ID), tx.objectRef(ref('e')), value],
+        })
+      })
+
+    const taucetiEntity = (entityId: string) =>
+      deriveEntityObjectId('tauceti', entityId, TAUCETI_DERIVATION)
+
+    async function prepare(
+      input: SponsoredTransactionInput,
+      bcsDataB64Bytes: string,
+      overrides: Partial<SponsoredTransactionApiContext> = {},
+      token: string = TAUCETI_TOKEN,
+    ) {
       const { context } = contextWithResponse(
         jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+        token,
+      )
+      return fetchUnsignedSponsoredTransaction(input, {
+        ...context,
+        expectedSender: USER,
+        ...overrides,
+      })
+    }
+
+    it('accepts an action on the entity derived from entityId', async () => {
+      const bcsDataB64Bytes = await detachBytes(
+        TAUCETI_WORLD,
+        taucetiEntity('42'),
       )
 
       await expect(
-        fetchUnsignedSponsoredTransaction(INPUT, {
+        prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+    })
+
+    it('rejects an action on another entity', async () => {
+      const bcsDataB64Bytes = await detachBytes(
+        TAUCETI_WORLD,
+        taucetiEntity('43'),
+      )
+
+      await expect(
+        prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+
+    it('accepts a manifest-attach of the requested manifest to the requested entity', async () => {
+      const bcsDataB64Bytes = await attachBytes(
+        taucetiEntity('42'),
+        MANIFEST_ID,
+      )
+
+      await expect(
+        prepare(MANIFEST_ATTACH_INPUT, bcsDataB64Bytes),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+    })
+
+    it.each([
+      [
+        'another manifest',
+        () => attachBytes(taucetiEntity('42'), `0x${'e'.repeat(64)}`),
+      ],
+      ['another entity', () => attachBytes(taucetiEntity('43'), MANIFEST_ID)],
+    ])('rejects a manifest-attach to %s', async (_, bytes) => {
+      await expect(
+        prepare(MANIFEST_ATTACH_INPUT, await bytes()),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+
+    it('derives the characters of add-characters from characterIds, in order', async () => {
+      const characters = ['3000010', '3000011'].map(taucetiEntity)
+      const accepted = await addCharactersBytes(characters)
+      const reordered = await addCharactersBytes([...characters].reverse())
+
+      await expect(prepare(MANIFEST_ADD_INPUT, accepted)).resolves.toEqual({
+        bcsDataB64Bytes: accepted,
+        preparationId: 'prep-1',
+      })
+      await expect(
+        prepare(MANIFEST_ADD_INPUT, reordered),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+
+    it('prefers the context ObjectRegistry and EntityKey type over the generated ones', async () => {
+      const overridden = deriveEntityObjectId('tauceti', '42', OVERRIDE)
+      const bcsDataB64Bytes = await detachBytes(TAUCETI_WORLD, overridden)
+
+      await expect(
+        prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, OVERRIDE),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+      await expect(
+        prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes),
+      ).rejects.toMatchObject({ code: 'verification_failed' })
+    })
+
+    it('verifies a tenant the cache does not cover when the context supplies it', async () => {
+      const entity = deriveEntityObjectId('stillness', '42', OVERRIDE)
+      const bcsDataB64Bytes = await detachBytes(WORLD, entity)
+
+      await expect(
+        prepare(
+          MANIFEST_DETACH_INPUT,
+          bcsDataB64Bytes,
+          { ...OVERRIDE, worldPackageIds: [WORLD] },
+          TOKEN,
+        ),
+      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+    })
+
+    it('fails closed for a tenant with no known ObjectRegistry and none supplied', async () => {
+      const bcsDataB64Bytes = await detachBytes(WORLD, taucetiEntity('42'))
+
+      await expect(
+        prepare(
+          MANIFEST_DETACH_INPUT,
+          bcsDataB64Bytes,
+          { worldPackageIds: [WORLD] },
+          TOKEN,
+        ),
+      ).rejects.toMatchObject({
+        code: 'verification_failed',
+        message: expect.stringMatching(/objectRegistryId/),
+      })
+    })
+
+    it('fails before calling the gateway when no ObjectRegistry is known', async () => {
+      const { context, fetchMock } = contextWithResponse(
+        jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+        TOKEN,
+      )
+
+      await expect(
+        fetchUnsignedSponsoredTransaction(MANIFEST_DETACH_INPUT, {
           ...context,
           expectedSender: USER,
           worldPackageIds: [WORLD],
         }),
-      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+      ).rejects.toMatchObject({
+        code: 'verification_failed',
+        message: expect.stringMatching(/tenant "stillness".*objectRegistryId/),
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
     })
 
     it('fails closed for a tenant with no cached world ids and none supplied', async () => {
-      const bcsDataB64Bytes = await entityBytes()
+      const entity = deriveEntityObjectId('stillness', '42', OVERRIDE)
+      const bcsDataB64Bytes = await detachBytes(WORLD, entity)
+
+      await expect(
+        prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, OVERRIDE, TOKEN),
+      ).rejects.toMatchObject({
+        code: 'verification_failed',
+        message: expect.stringMatching(/No world package ids/),
+      })
+    })
+
+    it('does not need an ObjectRegistry without an expected sender', async () => {
       const { context } = contextWithResponse(
-        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
+        jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
       )
 
       await expect(
-        fetchUnsignedSponsoredTransaction(INPUT, {
-          ...context,
-          expectedSender: USER,
-        }),
-      ).rejects.toMatchObject({ code: 'verification_failed' })
+        fetchUnsignedSponsoredTransaction(MANIFEST_DETACH_INPUT, context),
+      ).resolves.toEqual({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' })
     })
 
     async function manifestCreateBytes(recipient: string): Promise<string> {
-      const tx = new Transaction()
-      tx.setSender(USER)
-      tx.setGasOwner(`0x${'5'.repeat(64)}`)
-      tx.setGasPrice(1_000)
-      tx.setGasBudget(1_000_000)
-      tx.setGasPayment([
-        {
-          objectId: `0x${'b'.repeat(64)}`,
-          version: '1',
-          digest: toBase58(new Uint8Array(32).fill(1)),
-        },
-      ])
-      const cap = tx.moveCall({
-        target: `${WORLD}::manifest::new`,
-        arguments: [tx.pure.string('Corp members')],
+      return sponsored((tx) => {
+        const cap = tx.moveCall({
+          target: `${WORLD}::manifest::new`,
+          arguments: [tx.pure.string('Corp members')],
+        })
+        tx.transferObjects([cap], recipient)
       })
-      tx.transferObjects([cap], recipient)
-      return toBase64(await tx.build())
     }
 
     it('accepts a manifest-create whose cap goes to the expected sender', async () => {
       const bcsDataB64Bytes = await manifestCreateBytes(USER)
-      const { context } = contextWithResponse(
-        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
-      )
 
       await expect(
-        fetchUnsignedSponsoredTransaction(MANIFEST_CREATE_INPUT, {
-          ...context,
-          expectedSender: USER,
-          worldPackageIds: [WORLD],
-        }),
+        prepare(
+          MANIFEST_CREATE_INPUT,
+          bcsDataB64Bytes,
+          { worldPackageIds: [WORLD] },
+          TOKEN,
+        ),
       ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
     })
 
     it('rejects a manifest-create whose cap goes elsewhere', async () => {
       const bcsDataB64Bytes = await manifestCreateBytes(`0x${'e'.repeat(64)}`)
-      const { context } = contextWithResponse(
-        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
-      )
 
       await expect(
-        fetchUnsignedSponsoredTransaction(MANIFEST_CREATE_INPUT, {
-          ...context,
-          expectedSender: USER,
-          worldPackageIds: [WORLD],
-        }),
-      ).rejects.toMatchObject({ code: 'verification_failed' })
-    })
-
-    async function manifestAttachBytes(manifestId: string): Promise<string> {
-      const ref = (fill: string) => ({
-        objectId: `0x${fill.repeat(64)}`,
-        version: '1',
-        digest: toBase58(new Uint8Array(32).fill(1)),
-      })
-      const tx = new Transaction()
-      tx.setSender(USER)
-      tx.setGasOwner(`0x${'5'.repeat(64)}`)
-      tx.setGasPrice(1_000)
-      tx.setGasBudget(1_000_000)
-      tx.setGasPayment([ref('b')])
-      tx.moveCall({
-        target: `${WORLD}::access::attach_manifest`,
-        arguments: [
-          tx.objectRef(ref('f')),
-          tx.sharedObjectRef({
-            objectId: manifestId,
-            initialSharedVersion: '1',
-            mutable: false,
-          }),
-          tx.objectRef(ref('c')),
-        ],
-      })
-      return toBase64(await tx.build())
-    }
-
-    it('accepts a manifest-attach of the requested manifest', async () => {
-      const bcsDataB64Bytes = await manifestAttachBytes(MANIFEST_ID)
-      const { context } = contextWithResponse(
-        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
-      )
-
-      await expect(
-        fetchUnsignedSponsoredTransaction(MANIFEST_ATTACH_INPUT, {
-          ...context,
-          expectedSender: USER,
-          worldPackageIds: [WORLD],
-        }),
-      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
-    })
-
-    it('rejects a manifest-attach of another manifest', async () => {
-      const bcsDataB64Bytes = await manifestAttachBytes(`0x${'e'.repeat(64)}`)
-      const { context } = contextWithResponse(
-        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
-      )
-
-      await expect(
-        fetchUnsignedSponsoredTransaction(MANIFEST_ATTACH_INPUT, {
-          ...context,
-          expectedSender: USER,
-          worldPackageIds: [WORLD],
-        }),
-      ).rejects.toMatchObject({ code: 'verification_failed' })
-    })
-
-    async function manifestBytes(): Promise<string> {
-      const ref = (fill: string) => ({
-        objectId: `0x${fill.repeat(64)}`,
-        version: '1',
-        digest: toBase58(new Uint8Array(32).fill(1)),
-      })
-      const tx = new Transaction()
-      tx.setSender(USER)
-      tx.setGasOwner(`0x${'5'.repeat(64)}`)
-      tx.setGasPrice(1_000)
-      tx.setGasBudget(1_000_000)
-      tx.setGasPayment([ref('b')])
-      // A manifest add/remove MoveCall per character id, mirroring the
-      // gateway's batching for this action.
-      for (const fill of ['c', 'd']) {
-        tx.moveCall({
-          target: `${WORLD}::manifest::add_character`,
-          arguments: [tx.objectRef(ref(fill))],
-        })
-      }
-      return toBase64(await tx.build())
-    }
-
-    it('accepts a manifest-shaped transaction with multiple MoveCalls to the same world package', async () => {
-      const bcsDataB64Bytes = await manifestBytes()
-      const { context } = contextWithResponse(
-        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
-      )
-
-      await expect(
-        fetchUnsignedSponsoredTransaction(MANIFEST_ADD_INPUT, {
-          ...context,
-          expectedSender: USER,
-          worldPackageIds: [WORLD],
-        }),
-      ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
-    })
-
-    it('rejects a manifest-shaped transaction whose MoveCalls target a package outside worldPackageIds', async () => {
-      const bcsDataB64Bytes = await manifestBytes()
-      const { context } = contextWithResponse(
-        jsonResponse({ bcsDataB64Bytes, preparationId: 'prep-1' }),
-      )
-
-      await expect(
-        fetchUnsignedSponsoredTransaction(MANIFEST_REMOVE_INPUT, {
-          ...context,
-          expectedSender: USER,
-          worldPackageIds: [`0x${'9'.repeat(64)}`],
-        }),
+        prepare(
+          MANIFEST_CREATE_INPUT,
+          bcsDataB64Bytes,
+          { worldPackageIds: [WORLD] },
+          TOKEN,
+        ),
       ).rejects.toMatchObject({ code: 'verification_failed' })
     })
   })

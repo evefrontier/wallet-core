@@ -64,6 +64,18 @@
  * }
  * ```
  *
+ * ### Verifying prepared transactions
+ *
+ * Set `expectedSender` on the `SponsoredTransactionApiContext` and the
+ * prepare calls check the returned bytes before handing them back. An entity
+ * action must act on the entity whose object id is derived from `entityId`
+ * and the token's tenant (and, for character changes, on the requested
+ * manifest and the characters derived from `characterIds`), with the
+ * requested values. The derivation needs the world `ObjectRegistry` id and
+ * `EntityKey` type: built in for tiers the MVR cache covers, otherwise pass
+ * `objectRegistryId` and `entityKeyType`, as with `worldPackageIds`. Without
+ * them, verification fails.
+ *
  * ### Setting up a manifest
  *
  * The contract shares a new manifest inside the call that creates it, so

@@ -1,7 +1,8 @@
 name: MVR cache
 
-# Regenerates src/tenant/mvr/mvrCache.generated.ts from the public MVR registry
-# and fails when it differs from the committed file. Releases publish the
+# Regenerates src/tenant/mvr/mvrCache.generated.ts from the public MVR registry,
+# and objectRegistry.generated.ts from the chain, and fails when either differs
+# from the committed file. Releases publish the
 # committed file, so drift here means the package pins stale type origins.
 # Runs weekly, on demand, and on pull requests that touch the cache inputs; not
 # on every PR, since MVR can change without any change in this repository.
@@ -15,6 +16,8 @@ on:
       - 'package.json'
       - 'bun.lock'
       - 'patches/**'
+      - 'scripts/gen-object-registry.ts'
+      - 'scripts/verify-mvr-cache.ts'
       - '.github/workflows/mvr-cache.yml'
 
 permissions: {}
@@ -49,7 +52,7 @@ jobs:
       # The generator's output style differs from the repo's formatter; format
       # first so only resolved values can produce a diff.
       - name: Format the regenerated cache
-        run: bunx biome format --write src/tenant/mvr/mvrCache.generated.ts
+        run: bunx biome format --write src/tenant/mvr/mvrCache.generated.ts src/tenant/mvr/objectRegistry.generated.ts
 
       # Independent of MVR's type registry: checks every cached type against the
       # on-chain type-origin table of its package (public testnet GraphQL).
@@ -60,5 +63,9 @@ jobs:
         run: |
           if ! git diff --exit-code -- src/tenant/mvr/mvrCache.generated.ts; then
             echo "::error file=src/tenant/mvr/mvrCache.generated.ts::The committed MVR cache differs from MVR. Run 'bun run gen:mvr', format, review and commit it."
+            exit 1
+          fi
+          if ! git diff --exit-code -- src/tenant/mvr/objectRegistry.generated.ts; then
+            echo "::error file=src/tenant/mvr/objectRegistry.generated.ts::The committed ObjectRegistry ids differ from the chain. Run 'bun run gen:mvr', review and commit them."
             exit 1
           fi
