@@ -112,9 +112,22 @@ jobs:
             echo "description=\`$EVENT_NAME\` run" >> "$GITHUB_OUTPUT"
           fi
 
+      # The schedule payload has no `repository`, so github.event.repository
+      # .default_branch is empty there; ask the API instead. The job always
+      # builds on the default branch, so a manual run from another ref (e.g. to
+      # test this workflow) still opens a PR with only the regenerated cache.
+      - name: Resolve the default branch
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "name=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.base.outputs.name }}
+          # Full history, to tell the bot's commits on the PR branch from others.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Bun
@@ -158,9 +171,11 @@ jobs:
           echo "::error::The MVR cache differs from MVR/the chain, and MVR_PR_APP_CLIENT_ID is not set, so no PR can be opened. Run 'bun run gen:mvr', review and commit it."
           exit 1
 
+      # Minted on every run with the App, not only on drift: a run without
+      # drift may still need to close a stale PR.
       - name: Mint PR token
         id: app-token
-        if: steps.drift.outputs.changed == 'true' && vars.MVR_PR_APP_CLIENT_ID != ''
+        if: vars.MVR_PR_APP_CLIENT_ID != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.MVR_PR_APP_CLIENT_ID }}
@@ -169,28 +184,65 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      # One long-lived branch: a later run force-pushes it and updates the
-      # open PR instead of opening another.
+      # The default branch already matches MVR and the chain (e.g. after a
+      # manual regeneration landed), so an open refresh PR would only pin an
+      # older snapshot.
+      - name: Close a stale PR
+        if: steps.drift.outputs.changed == 'false' && vars.MVR_PR_APP_CLIENT_ID != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BASE: ${{ steps.base.outputs.name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="chore/mvr-cache-refresh"
+          existing="$(gh pr list --head "$branch" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            gh pr close "$existing" --delete-branch --comment "\`$BASE\` already matches MVR and the chain ([run]($RUN_URL)), so this refresh is no longer needed."
+            echo "Closed stale PR #$existing"
+          fi
+
+      # One long-lived branch: a later run replaces the bot's commit and
+      # updates the open PR instead of opening another. It never overwrites
+      # commits someone else pushed to the branch.
       - name: Open or update the PR
         if: steps.drift.outputs.changed == 'true' && vars.MVR_PR_APP_CLIENT_ID != ''
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           TRIGGER: ${{ steps.trigger.outputs.description }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BASE: ${{ github.event.repository.default_branch }}
+          BASE: ${{ steps.base.outputs.name }}
         run: |
           branch="chore/mvr-cache-refresh"
           title="chore(tenant): regenerate MVR cache"
           files=(src/tenant/mvr/mvrCache.generated.ts src/tenant/mvr/objectRegistry.generated.ts)
 
+          # Commit as the App's bot user, which is also who pushes.
+          bot_name="${APP_SLUG}[bot]"
+          bot_id="$(gh api "users/${bot_name}" --jq .id)"
+          bot_email="${bot_id}+${bot_name}@users.noreply.github.com"
+
           gh auth setup-git
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "$bot_name"
+          git config user.email "$bot_email"
+
+          # Expected remote tip for --force-with-lease; empty means "must not exist".
+          remote_sha="$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)"
+          if [[ -n "$remote_sha" ]]; then
+            git fetch --quiet origin "$remote_sha"
+            others="$(git log --no-merges --format='%an <%ae>' "HEAD..$remote_sha" | grep -vxF "$bot_name <$bot_email>" | sort -u || true)"
+            if [[ -n "$others" ]]; then
+              echo "::error::$branch has commits from someone other than $bot_name, so this run won't overwrite it. Merge or close its PR (or delete the branch) and rerun. Authors:"
+              echo "$others"
+              exit 1
+            fi
+          fi
+
           git switch -c "$branch"
           git add -- "${files[@]}"
           git commit -m "$title"
           stat="$(git diff --stat HEAD~1 -- "${files[@]}")"
-          git push --force origin "HEAD:refs/heads/$branch"
+          git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "HEAD:refs/heads/$branch"
 
           body="$(cat <<EOF
           Regenerated with \`bun run gen:mvr\` and checked against the chain by \`scripts/verify-mvr-cache.ts\`.
@@ -202,6 +254,8 @@ jobs:
           \`\`\`
 
           After merging, publish a release so consumers pick it up: Dependabot opens the bumps in evevault and dapps a day later (the install gate).
+
+          The next refresh run replaces this branch's commit if it is the bot's only one. If you push a commit here, later runs stop updating this PR until it is merged or closed.
           EOF
           )"
 
