@@ -52,10 +52,24 @@ describe('getTenantEntityDerivation', () => {
     })
   })
 
-  it.each([TenantId.STILLNESS, TenantId.LIMINALITY, TenantId.UTOPIA])(
-    'is undefined for %s, whose tier the cache does not cover',
+  it('uses the uat tier for utopia', () => {
+    expect(getTenantEntityDerivation(TenantId.UTOPIA)).toEqual({
+      objectRegistryId: OBJECT_REGISTRY_IDS.uat,
+      entityKeyType: getWorldType('uat', 'core::entity_key::EntityKey'),
+    })
+  })
+
+  it.each([TenantId.LIMINALITY, TenantId.PENUMBRA])(
+    'uses the ptu tier for %s',
     (tenant) => {
-      expect(getTenantEntityDerivation(tenant)).toBeUndefined()
+      expect(getTenantEntityDerivation(tenant)).toEqual({
+        objectRegistryId: OBJECT_REGISTRY_IDS.ptu,
+        entityKeyType: getWorldType('ptu', 'core::entity_key::EntityKey'),
+      })
     },
   )
+
+  it('is undefined for stillness, whose tier the cache does not cover', () => {
+    expect(getTenantEntityDerivation(TenantId.STILLNESS)).toBeUndefined()
+  })
 })

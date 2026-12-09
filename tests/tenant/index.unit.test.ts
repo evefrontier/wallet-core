@@ -41,12 +41,14 @@ describe('tenant', () => {
   })
 
   describe('TENANT_CONFIG world tier', () => {
-    it('puts the four test tenants on the test tier', () => {
+    it('puts the six test tenants on the test tier', () => {
       for (const id of [
         TenantId.TAUCETI,
         TenantId.TIAKI,
         TenantId.TESSERACT,
         TenantId.TETRA,
+        TenantId.TAURUS,
+        TenantId.TUNGUSKA,
       ]) {
         expect(TENANT_CONFIG[id].worldTier).toBe('test')
       }
@@ -58,12 +60,13 @@ describe('tenant', () => {
       }
     })
 
-    it('puts stillness on live and only liminality on ptu', () => {
+    it('puts stillness on live and only liminality/penumbra on ptu', () => {
       expect(TENANT_CONFIG[TenantId.STILLNESS].worldTier).toBe('live')
       expect(TENANT_CONFIG[TenantId.LIMINALITY].worldTier).toBe('ptu')
+      expect(TENANT_CONFIG[TenantId.PENUMBRA].worldTier).toBe('ptu')
       expect(
         Object.values(TENANT_CONFIG).filter((c) => c.worldTier === 'ptu'),
-      ).toHaveLength(1)
+      ).toHaveLength(2)
     })
   })
 
@@ -151,19 +154,21 @@ describe('tenant', () => {
     })
 
     it('throws for tiers not yet in the MVR cache', () => {
-      expect(() =>
-        getTenantWorldPackageId(TenantId.LIMINALITY, 'core'),
-      ).toThrow(/@evefrontier\/world-core-ptu::object_registry::ObjectRegistry/)
+      expect(() => getTenantWorldPackageId(TenantId.STILLNESS, 'core')).toThrow(
+        /@evefrontier\/world-core::object_registry::ObjectRegistry/,
+      )
     })
   })
 
   describe('TENANT_CONFIG EVE package id derivation', () => {
-    it('resolves the four world-test tenants to the shared currency-test package', () => {
+    it('resolves the six world-test tenants to the shared currency-test package', () => {
       for (const id of [
         TenantId.TAUCETI,
         TenantId.TIAKI,
         TenantId.TESSERACT,
         TenantId.TETRA,
+        TenantId.TAURUS,
+        TenantId.TUNGUSKA,
       ]) {
         expect(TENANT_CONFIG[id].currencyMvrName).toBe(
           '@evefrontier/currency-test',
@@ -188,11 +193,13 @@ describe('tenant', () => {
       expect(TENANT_CONFIG[TenantId.STILLNESS].evePackageId).toBe(EVE)
     })
 
-    it('resolves liminality to the currency-ptu package', () => {
-      expect(TENANT_CONFIG[TenantId.LIMINALITY].currencyMvrName).toBe(
-        '@evefrontier/currency-ptu',
-      )
-      expect(TENANT_CONFIG[TenantId.LIMINALITY].evePackageId).toBe(EVE_PTU)
+    it('resolves liminality/penumbra to the currency-ptu package', () => {
+      for (const id of [TenantId.LIMINALITY, TenantId.PENUMBRA]) {
+        expect(TENANT_CONFIG[id].currencyMvrName).toBe(
+          '@evefrontier/currency-ptu',
+        )
+        expect(TENANT_CONFIG[id].evePackageId).toBe(EVE_PTU)
+      }
     })
   })
 

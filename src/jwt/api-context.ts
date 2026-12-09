@@ -20,12 +20,15 @@ export type ApiTier = (typeof VALID_TIERS)[number]
 const TENANT_TIERS: Record<TenantId, readonly ApiTier[]> = {
   [TenantId.STILLNESS]: ['live'],
   [TenantId.LIMINALITY]: ['ptu'],
+  [TenantId.PENUMBRA]: ['ptu'],
   [TenantId.UTOPIA]: ['uat'],
   [TenantId.UMBRA]: ['uat'],
   [TenantId.TAUCETI]: ['test', 'dev'],
   [TenantId.TIAKI]: ['test', 'dev'],
   [TenantId.TETRA]: ['test', 'dev'],
   [TenantId.TESSERACT]: ['test', 'dev'],
+  [TenantId.TAURUS]: ['test', 'dev'],
+  [TenantId.TUNGUSKA]: ['test', 'dev'],
 }
 
 function isTenantId(tenant: string): tenant is TenantId {
@@ -35,8 +38,8 @@ function isTenantId(tenant: string): tenant is TenantId {
 /**
  * Resolves the effective API tier for a tenant/claims combination.
  *
- * Each tenant is bound to its tiers: `stillness` is `live`, `liminality` is
- * `ptu`, `utopia`/`umbra` are `uat`, and the test tenants are `test` (or
+ * Each tenant is bound to its tiers: `stillness` is `live`, `liminality`/`penumbra`
+ * are `ptu`, `utopia`/`umbra` are `uat`, and the test tenants are `test` (or
  * `dev` when the `tier` claim asks for it). A missing `tier` claim gets the
  * tenant's default; a matching claim is accepted.
  *

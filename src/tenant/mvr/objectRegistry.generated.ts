@@ -9,4 +9,6 @@ import type { WorldScanTier } from './worldTypeKeys'
 export const OBJECT_REGISTRY_IDS: Partial<Record<WorldScanTier, string>> = {
   dev: '0xbb60cbf3318160f607f4828a6286fc0612f9a44cce02058701b507747d8ea60f',
   test: '0x167246482878912a5254c4c258c1d3f9f3cc823e64527b2a67990c63f2d8b9e0',
+  uat: '0x7d7898757e32ece0cea4f051a4368331c82707b1da0b50c63736f58c7d9482e0',
+  ptu: '0x3be4fdbcf700014dcae28219a17f311fa3d1ca20a414ca55a792dfa16f3200a6',
 }
