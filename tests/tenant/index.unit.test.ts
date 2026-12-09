@@ -70,6 +70,9 @@ describe('tenant', () => {
     })
   })
 
+  /** World tiers the embedded MVR cache covers (all but `live`). */
+  const CACHED_WORLD_TIERS = ['dev', 'test', 'uat', 'ptu'] as const
+
   describe('worldMvrName', () => {
     it('suffixes the tier and dashes the package name', () => {
       expect(worldMvrName('character', 'dev')).toBe(
@@ -86,9 +89,9 @@ describe('tenant', () => {
   })
 
   describe('getWorldType', () => {
-    it('resolves every key on the dev tier', () => {
+    it.each(CACHED_WORLD_TIERS)('resolves every key on the %s tier', (tier) => {
       for (const key of WORLD_TYPE_KEYS) {
-        expect(getWorldType('dev', key)).toMatch(/^0x[0-9a-f]+::/)
+        expect(getWorldType(tier, key)).toMatch(/^0x[0-9a-f]+::/)
       }
     })
 
@@ -107,11 +110,14 @@ describe('tenant', () => {
       expect(getWorldPackageId('dev', 'core')).toBe(WORLD_CORE_DEV)
     })
 
-    it('resolves every package on the dev tier', () => {
-      for (const pkg of WORLD_PACKAGES) {
-        expect(getWorldPackageId('dev', pkg)).toMatch(/^0x[0-9a-f]+$/)
-      }
-    })
+    it.each(CACHED_WORLD_TIERS)(
+      'resolves every package on the %s tier',
+      (tier) => {
+        for (const pkg of WORLD_PACKAGES) {
+          expect(getWorldPackageId(tier, pkg)).toMatch(/^0x[0-9a-f]+$/)
+        }
+      },
+    )
   })
 
   describe('getTenantWorldPackageIds', () => {

@@ -49,19 +49,32 @@ describe('deriveEntityObjectId', () => {
 })
 
 describe('getTenantEntityDerivation', () => {
-  it("uses the generated ObjectRegistry and EntityKey type of the tenant's tier", () => {
-    expect(getTenantEntityDerivation(TenantId.TAUCETI)).toEqual({
-      objectRegistryId: OBJECT_REGISTRY_IDS.test,
-      entityKeyType: getWorldType('test', 'core::entity_key::EntityKey'),
-    })
-  })
+  it.each([
+    TenantId.TAUCETI,
+    TenantId.TESSERACT,
+    TenantId.TETRA,
+    TenantId.TIAKI,
+    TenantId.TAURUS,
+    TenantId.TUNGUSKA,
+  ])(
+    "uses the test tier's generated ObjectRegistry and EntityKey type for %s",
+    (tenant) => {
+      expect(getTenantEntityDerivation(tenant)).toEqual({
+        objectRegistryId: OBJECT_REGISTRY_IDS.test,
+        entityKeyType: getWorldType('test', 'core::entity_key::EntityKey'),
+      })
+    },
+  )
 
-  it('uses the uat tier for utopia', () => {
-    expect(getTenantEntityDerivation(TenantId.UTOPIA)).toEqual({
-      objectRegistryId: OBJECT_REGISTRY_IDS.uat,
-      entityKeyType: getWorldType('uat', 'core::entity_key::EntityKey'),
-    })
-  })
+  it.each([TenantId.UTOPIA, TenantId.UMBRA])(
+    'uses the uat tier for %s',
+    (tenant) => {
+      expect(getTenantEntityDerivation(tenant)).toEqual({
+        objectRegistryId: OBJECT_REGISTRY_IDS.uat,
+        entityKeyType: getWorldType('uat', 'core::entity_key::EntityKey'),
+      })
+    },
+  )
 
   it.each([TenantId.LIMINALITY, TenantId.PENUMBRA])(
     'uses the ptu tier for %s',
