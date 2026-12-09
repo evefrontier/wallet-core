@@ -18,11 +18,11 @@ import {
 // Type-origin package ids registered under the `@evefrontier/world-*-dev` MVR
 // names (testnet), i.e. what the embedded cache resolves to.
 const WORLD_CORE_DEV =
-  '0xc498c6fe65c06e0bdfc82f077716cbe76298861e5db9ae5f631a6f68449fe4b2'
+  '0xe0c6d46f896a6142f317da5d5eda933241673e3d36d9df0207111554bed1cbaf'
 const WORLD_CHARACTER_DEV =
-  '0xba0e83665331f68919ee778213c02a6c4b83822bc3b2ab6ca8d9d6076e0949cd'
+  '0x7da76dfbe1b29a9a5faffaaaf82bd2a8f08279bafe3548cbcca84e9b5100bbf8'
 const WORLD_GENERIC_MODULE_DEV =
-  '0xc32369733258dc9957894e305e8cb8eb3921687b71bba104d1a105252a9f8367'
+  '0x953320146dcdfc4322eb5c9e802e90c40873eb50e310a95dfafe1bbb640d9ac8'
 
 // EVE token package ids (type-origin of `EVE::EVE`) registered under the
 // `@evefrontier/currency*` MVR names (testnet), i.e. what the embedded cache
@@ -41,12 +41,14 @@ describe('tenant', () => {
   })
 
   describe('TENANT_CONFIG world tier', () => {
-    it('puts the four test tenants on the test tier', () => {
+    it('puts the six test tenants on the test tier', () => {
       for (const id of [
         TenantId.TAUCETI,
         TenantId.TIAKI,
         TenantId.TESSERACT,
         TenantId.TETRA,
+        TenantId.TAURUS,
+        TenantId.TUNGUSKA,
       ]) {
         expect(TENANT_CONFIG[id].worldTier).toBe('test')
       }
@@ -58,14 +60,18 @@ describe('tenant', () => {
       }
     })
 
-    it('puts stillness on live and only liminality on ptu', () => {
+    it('puts stillness on live and only liminality/penumbra on ptu', () => {
       expect(TENANT_CONFIG[TenantId.STILLNESS].worldTier).toBe('live')
       expect(TENANT_CONFIG[TenantId.LIMINALITY].worldTier).toBe('ptu')
+      expect(TENANT_CONFIG[TenantId.PENUMBRA].worldTier).toBe('ptu')
       expect(
         Object.values(TENANT_CONFIG).filter((c) => c.worldTier === 'ptu'),
-      ).toHaveLength(1)
+      ).toHaveLength(2)
     })
   })
+
+  /** World tiers the embedded MVR cache covers (all but `live`). */
+  const CACHED_WORLD_TIERS = ['dev', 'test', 'uat', 'ptu'] as const
 
   describe('worldMvrName', () => {
     it('suffixes the tier and dashes the package name', () => {
@@ -83,12 +89,9 @@ describe('tenant', () => {
   })
 
   describe('getWorldType', () => {
-    it('resolves every key on the dev tier', () => {
+    it.each(CACHED_WORLD_TIERS)('resolves every key on the %s tier', (tier) => {
       for (const key of WORLD_TYPE_KEYS) {
-        // `power::fuel::Fuel` does not exist on chain: world-power has no
-        // `fuel` module (`Fuel` is defined in `power_grid`).
-        if (key.startsWith('power::')) continue
-        expect(getWorldType('dev', key)).toMatch(/^0x[0-9a-f]+::/)
+        expect(getWorldType(tier, key)).toMatch(/^0x[0-9a-f]+::/)
       }
     })
 
@@ -107,13 +110,14 @@ describe('tenant', () => {
       expect(getWorldPackageId('dev', 'core')).toBe(WORLD_CORE_DEV)
     })
 
-    it('resolves every package on the dev tier', () => {
-      for (const pkg of WORLD_PACKAGES) {
-        // The power anchor key `power::fuel::Fuel` never resolves (see above).
-        if (pkg === 'power') continue
-        expect(getWorldPackageId('dev', pkg)).toMatch(/^0x[0-9a-f]+$/)
-      }
-    })
+    it.each(CACHED_WORLD_TIERS)(
+      'resolves every package on the %s tier',
+      (tier) => {
+        for (const pkg of WORLD_PACKAGES) {
+          expect(getWorldPackageId(tier, pkg)).toMatch(/^0x[0-9a-f]+$/)
+        }
+      },
+    )
   })
 
   describe('getTenantWorldPackageIds', () => {
@@ -151,19 +155,21 @@ describe('tenant', () => {
     })
 
     it('throws for tiers not yet in the MVR cache', () => {
-      expect(() =>
-        getTenantWorldPackageId(TenantId.LIMINALITY, 'core'),
-      ).toThrow(/@evefrontier\/world-core-ptu::object_registry::ObjectRegistry/)
+      expect(() => getTenantWorldPackageId(TenantId.STILLNESS, 'core')).toThrow(
+        /@evefrontier\/world-core::object_registry::ObjectRegistry/,
+      )
     })
   })
 
   describe('TENANT_CONFIG EVE package id derivation', () => {
-    it('resolves the four world-test tenants to the shared currency-test package', () => {
+    it('resolves the six world-test tenants to the shared currency-test package', () => {
       for (const id of [
         TenantId.TAUCETI,
         TenantId.TIAKI,
         TenantId.TESSERACT,
         TenantId.TETRA,
+        TenantId.TAURUS,
+        TenantId.TUNGUSKA,
       ]) {
         expect(TENANT_CONFIG[id].currencyMvrName).toBe(
           '@evefrontier/currency-test',
@@ -188,11 +194,13 @@ describe('tenant', () => {
       expect(TENANT_CONFIG[TenantId.STILLNESS].evePackageId).toBe(EVE)
     })
 
-    it('resolves liminality to the currency-ptu package', () => {
-      expect(TENANT_CONFIG[TenantId.LIMINALITY].currencyMvrName).toBe(
-        '@evefrontier/currency-ptu',
-      )
-      expect(TENANT_CONFIG[TenantId.LIMINALITY].evePackageId).toBe(EVE_PTU)
+    it('resolves liminality/penumbra to the currency-ptu package', () => {
+      for (const id of [TenantId.LIMINALITY, TenantId.PENUMBRA]) {
+        expect(TENANT_CONFIG[id].currencyMvrName).toBe(
+          '@evefrontier/currency-ptu',
+        )
+        expect(TENANT_CONFIG[id].evePackageId).toBe(EVE_PTU)
+      }
     })
   })
 

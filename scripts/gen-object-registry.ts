@@ -74,7 +74,7 @@ function registryMvrType(tier: string): string {
  * Any other tier with no cached `ObjectRegistry` type is a problem: a partial
  * cache or a renamed type would otherwise drop it from the output silently.
  */
-const UNCOVERED_TIERS: ReadonlySet<string> = new Set(['uat', 'ptu', 'live'])
+const UNCOVERED_TIERS: ReadonlySet<string> = new Set(['live'])
 
 const problems: string[] = []
 const ids: [string, string][] = []

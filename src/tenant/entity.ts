@@ -39,7 +39,7 @@ export const deriveEntityObjectId = (
 /**
  * The entity derivation for a tenant's world tier, from the embedded MVR cache
  * and the generated ObjectRegistry ids, or `undefined` when the tier is not
- * covered (today: `uat`, `ptu` and `live`). Regenerate both with
+ * covered (today: `live`). Regenerate both with
  * `bun run gen:mvr`.
  * @category Utilities
  */

@@ -20,6 +20,9 @@ export enum TenantId {
   TIAKI = 'tiaki',
   TETRA = 'tetra',
   TESSERACT = 'tesseract',
+  TAURUS = 'taurus',
+  TUNGUSKA = 'tunguska',
+  PENUMBRA = 'penumbra',
 }
 
 /** Tenant when not provided via URL ?tenant= (e.g. dev/default chain).
@@ -133,6 +136,16 @@ const TENANT_SOURCE: Record<TenantId, TenantSource> = {
     currencyMvrName: '@evefrontier/currency-test',
     datahubHost: 'world-api-tetra.test.priv.evefrontier.com',
   },
+  [TenantId.TAURUS]: {
+    worldTier: 'test',
+    currencyMvrName: '@evefrontier/currency-test',
+    datahubHost: 'world-api-taurus.test.priv.evefrontier.com',
+  },
+  [TenantId.TUNGUSKA]: {
+    worldTier: 'test',
+    currencyMvrName: '@evefrontier/currency-test',
+    datahubHost: 'world-api-tunguska.test.priv.evefrontier.com',
+  },
   [TenantId.UTOPIA]: {
     worldTier: 'uat',
     currencyMvrName: '@evefrontier/currency-uat',
@@ -152,6 +165,11 @@ const TENANT_SOURCE: Record<TenantId, TenantSource> = {
     worldTier: 'ptu',
     currencyMvrName: '@evefrontier/currency-ptu',
     datahubHost: 'world-api-liminality.ptu.pub.evefrontier.com',
+  },
+  [TenantId.PENUMBRA]: {
+    worldTier: 'ptu',
+    currencyMvrName: '@evefrontier/currency-ptu',
+    datahubHost: 'world-api-penumbra.ptu.pub.evefrontier.com',
   },
 }
 
@@ -195,13 +213,12 @@ export const TENANT_CONFIG: Record<TenantId, TenantConfig> = Object.fromEntries(
  * tenant, e.g. `0x…::identity::Identity`. Throws if the tenant's tier is not in
  * the MVR cache.
  *
- * The embedded cache covers the `dev` and `test` tiers, so the `test`-tier
- * tenants (tauceti, tiaki, tetra, tesseract) resolve. `uat`, `ptu` and `live`
- * world packages are not on MVR yet, so utopia, umbra, liminality and
- * stillness throw until they are and the cache is regenerated
- * (`bun run gen:mvr`). The `power::fuel::Fuel` key throws on every tier: the
- * world-power package has no `fuel` module (`Fuel` is defined in
- * `power_grid`). Lookups fail closed: callers get an error, never a wrong
+ * The embedded cache covers the `dev`, `test`, `uat` and `ptu` tiers, so the
+ * `test`-tier tenants (tauceti, tiaki, tetra, tesseract, taurus, tunguska),
+ * the `uat`-tier tenants (utopia, umbra) and the `ptu`-tier tenants
+ * (liminality, penumbra) resolve. `live` world packages are not on MVR yet,
+ * so stillness throws until they are and the cache is regenerated
+ * (`bun run gen:mvr`). Lookups fail closed: callers get an error, never a wrong
  * type. Cached entries are checked against the chain's type-origin tables by
  * `scripts/verify-mvr-cache.ts`.
  * @category Utilities

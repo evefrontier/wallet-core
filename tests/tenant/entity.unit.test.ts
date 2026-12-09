@@ -9,10 +9,14 @@ import { OBJECT_REGISTRY_IDS } from '#src/tenant/mvr/objectRegistry.generated'
 
 describe('deriveEntityObjectId', () => {
   it('derives the id of an entity on chain', () => {
-    // A dev-tier Entity on testnet: its `key` and its object id.
+    // A dev-tier Entity from an earlier world-core publish on testnet: its
+    // `key` and object id, pinned with that publish's ObjectRegistry and
+    // EntityKey type so the check does not move when the cache is regenerated.
     const derivation = {
-      objectRegistryId: OBJECT_REGISTRY_IDS.dev ?? '',
-      entityKeyType: getWorldType('dev', 'core::entity_key::EntityKey'),
+      objectRegistryId:
+        '0xbb60cbf3318160f607f4828a6286fc0612f9a44cce02058701b507747d8ea60f',
+      entityKeyType:
+        '0xc498c6fe65c06e0bdfc82f077716cbe76298861e5db9ae5f631a6f68449fe4b2::entity_key::EntityKey',
     }
 
     expect(
@@ -45,17 +49,44 @@ describe('deriveEntityObjectId', () => {
 })
 
 describe('getTenantEntityDerivation', () => {
-  it("uses the generated ObjectRegistry and EntityKey type of the tenant's tier", () => {
-    expect(getTenantEntityDerivation(TenantId.TAUCETI)).toEqual({
-      objectRegistryId: OBJECT_REGISTRY_IDS.test,
-      entityKeyType: getWorldType('test', 'core::entity_key::EntityKey'),
-    })
-  })
-
-  it.each([TenantId.STILLNESS, TenantId.LIMINALITY, TenantId.UTOPIA])(
-    'is undefined for %s, whose tier the cache does not cover',
+  it.each([
+    TenantId.TAUCETI,
+    TenantId.TESSERACT,
+    TenantId.TETRA,
+    TenantId.TIAKI,
+    TenantId.TAURUS,
+    TenantId.TUNGUSKA,
+  ])(
+    "uses the test tier's generated ObjectRegistry and EntityKey type for %s",
     (tenant) => {
-      expect(getTenantEntityDerivation(tenant)).toBeUndefined()
+      expect(getTenantEntityDerivation(tenant)).toEqual({
+        objectRegistryId: OBJECT_REGISTRY_IDS.test,
+        entityKeyType: getWorldType('test', 'core::entity_key::EntityKey'),
+      })
     },
   )
+
+  it.each([TenantId.UTOPIA, TenantId.UMBRA])(
+    'uses the uat tier for %s',
+    (tenant) => {
+      expect(getTenantEntityDerivation(tenant)).toEqual({
+        objectRegistryId: OBJECT_REGISTRY_IDS.uat,
+        entityKeyType: getWorldType('uat', 'core::entity_key::EntityKey'),
+      })
+    },
+  )
+
+  it.each([TenantId.LIMINALITY, TenantId.PENUMBRA])(
+    'uses the ptu tier for %s',
+    (tenant) => {
+      expect(getTenantEntityDerivation(tenant)).toEqual({
+        objectRegistryId: OBJECT_REGISTRY_IDS.ptu,
+        entityKeyType: getWorldType('ptu', 'core::entity_key::EntityKey'),
+      })
+    },
+  )
+
+  it('is undefined for stillness, whose tier the cache does not cover', () => {
+    expect(getTenantEntityDerivation(TenantId.STILLNESS)).toBeUndefined()
+  })
 })
