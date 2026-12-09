@@ -5,10 +5,13 @@ import { TenantId } from '#src/tenant'
 const eveCoinTypePattern = /^0x[0-9a-f]{64}::EVE::EVE$/
 
 // EVE coin types from the `@evefrontier/currency*` MVR registrations (type-origin
-// of `EVE::EVE`, testnet). STILLNESS, LIMINALITY and PENUMBRA share the one
-// `@evefrontier/currency` package.
+// of `EVE::EVE`, testnet). STILLNESS uses `@evefrontier/currency`; LIMINALITY
+// and PENUMBRA share `@evefrontier/currency-ptu`.
 const expectedStillnessEveCoinType =
   '0xc663658ff707985246bc7b5c605a458ec2caea28bfc35c253eb526dcf961643e::EVE::EVE'
+
+const expectedPtuEveCoinType =
+  '0xf298ea7a927237f0cd045ff5926ecdde59bb469b69fa42e70dd47eb0f5feb21a::EVE::EVE'
 
 const expectedEveCoinTypes = {
   [TenantId.TAUCETI]:
@@ -28,8 +31,8 @@ const expectedEveCoinTypes = {
   [TenantId.UMBRA]:
     '0x5a575ae8d55c0ee9a4486a5a7d227e682679ef3e34fe19ff3cac6bd17a04ccd6::EVE::EVE',
   [TenantId.STILLNESS]: expectedStillnessEveCoinType,
-  [TenantId.LIMINALITY]: expectedStillnessEveCoinType,
-  [TenantId.PENUMBRA]: expectedStillnessEveCoinType,
+  [TenantId.LIMINALITY]: expectedPtuEveCoinType,
+  [TenantId.PENUMBRA]: expectedPtuEveCoinType,
 } satisfies Record<TenantId, string>
 
 describe('eve-token', () => {
@@ -62,6 +65,12 @@ describe('eve-token', () => {
     expect(getEveCoinType(TenantId.STILLNESS)).toBe(
       expectedStillnessEveCoinType,
     )
+  })
+
+  it('should build the expected EVE coin type for every tenant', () => {
+    for (const [tenantId, coinType] of Object.entries(expectedEveCoinTypes)) {
+      expect(getEveCoinType(tenantId as TenantId)).toBe(coinType)
+    }
   })
 
   it('should identify known current EVE coin types', () => {
