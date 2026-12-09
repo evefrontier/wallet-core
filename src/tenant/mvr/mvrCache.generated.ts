@@ -221,6 +221,14 @@ const testnetResolution = {
       '0xf24434615958a6e13889eb162274193466d10e57c43ed20cbe41048534574104::metadata::Metadata',
     '@evefrontier/world-metadata-uat::metadata::Metadata':
       '0x2a6006e9302256b4b7776d76c8d8f834086f2183b076d140c1497c93b9103767::metadata::Metadata',
+    '@evefrontier/world-power-dev::power_grid::Fuel':
+      '0x705d59dcbb69658626de82df54bf13a124c77b72d296c65ef6eafb171333e04d::power_grid::Fuel',
+    '@evefrontier/world-power-ptu::power_grid::Fuel':
+      '0x8ac9118e07d21b396ea4babad219285bc4c733ef3634620dc9fbf39f0a43e8c1::power_grid::Fuel',
+    '@evefrontier/world-power-test::power_grid::Fuel':
+      '0xd3773d7c47e821e77d38c9eaa2f69912153596d03407bcabfe149f412b2ce4eb::power_grid::Fuel',
+    '@evefrontier/world-power-uat::power_grid::Fuel':
+      '0xc2cf4e617aded73cfd83a00cae7078809f47107dedffb0864503a49cd9bac763::power_grid::Fuel',
   },
 }
 

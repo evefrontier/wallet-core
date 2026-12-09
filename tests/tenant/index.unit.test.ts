@@ -88,9 +88,6 @@ describe('tenant', () => {
   describe('getWorldType', () => {
     it('resolves every key on the dev tier', () => {
       for (const key of WORLD_TYPE_KEYS) {
-        // `power::fuel::Fuel` does not exist on chain: world-power has no
-        // `fuel` module (`Fuel` is defined in `power_grid`).
-        if (key.startsWith('power::')) continue
         expect(getWorldType('dev', key)).toMatch(/^0x[0-9a-f]+::/)
       }
     })
@@ -112,8 +109,6 @@ describe('tenant', () => {
 
     it('resolves every package on the dev tier', () => {
       for (const pkg of WORLD_PACKAGES) {
-        // The power anchor key `power::fuel::Fuel` never resolves (see above).
-        if (pkg === 'power') continue
         expect(getWorldPackageId('dev', pkg)).toMatch(/^0x[0-9a-f]+$/)
       }
     })

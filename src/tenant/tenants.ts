@@ -218,9 +218,7 @@ export const TENANT_CONFIG: Record<TenantId, TenantConfig> = Object.fromEntries(
  * the `uat`-tier tenants (utopia, umbra) and the `ptu`-tier tenants
  * (liminality, penumbra) resolve. `live` world packages are not on MVR yet,
  * so stillness throws until they are and the cache is regenerated
- * (`bun run gen:mvr`). The `power::fuel::Fuel` key throws on every tier: the
- * world-power package has no `fuel` module (`Fuel` is defined in
- * `power_grid`). Lookups fail closed: callers get an error, never a wrong
+ * (`bun run gen:mvr`). Lookups fail closed: callers get an error, never a wrong
  * type. Cached entries are checked against the chain's type-origin tables by
  * `scripts/verify-mvr-cache.ts`.
  * @category Utilities
