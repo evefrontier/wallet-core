@@ -194,8 +194,8 @@ export type ZKProofHandling = {
   hasZKProof(): boolean
 
   /**
-   * When `required` is true (the default for this call), signing throws while
-   * no partial zkLogin signature is stored instead of silently returning a
+   * When `required` is true (the default for this call), signing throws
+   * {@link ZKProofNotAppliedError} while no partial zkLogin signature is stored instead of silently returning a
    * plain signature from the ephemeral key. Use it wherever a plain signature
    * would be a mistake (e.g. after a zkLogin session expired and its proof
    * was cleared).
@@ -261,6 +261,19 @@ export function withZKProofHandling<TBase extends Constructor<IntentSigner>>(
 }
 
 /**
+ * Thrown when {@link ZKProofHandling.requireZKProof} is set and no zkLogin
+ * proof is applied, instead of returning a plain signature from the ephemeral
+ * key.
+ * @category Supporting Types and Utilities
+ */
+export class ZKProofNotAppliedError extends Error {
+  constructor() {
+    super('No zkLogin proof is applied; refusing to return a plain signature')
+    this.name = 'ZKProofNotAppliedError'
+  }
+}
+
+/**
  * Helper that stores zkLogin proof state and transforms signatures into zkLogin signatures.
  * @category Supporting Types and Utilities
  */
@@ -283,8 +296,9 @@ export class ZKProofHandler {
   }
 
   /**
-   * Makes {@link processSignature} throw while no partial zkLogin signature is
-   * stored, instead of returning the plain signature unchanged.
+   * Makes {@link processSignature} throw {@link ZKProofNotAppliedError} while
+   * no partial zkLogin signature is stored, instead of returning the plain
+   * signature unchanged.
    */
   requireZKProof(required = true): void {
     this.#requireProof = required
@@ -421,15 +435,13 @@ export class ZKProofHandler {
    *
    * If no partial zkLogin signature is stored, the original signature and bytes
    * are returned unchanged, unless {@link requireZKProof} was set, in which
-   * case this throws.
+   * case this throws {@link ZKProofNotAppliedError}.
    */
   processSignature(signatureWithBytes: SignatureWithBytes): SignatureWithBytes {
     const { signature, bytes } = signatureWithBytes
     if (this.#data.partialZkLoginSignature === undefined) {
       if (this.#requireProof) {
-        throw new Error(
-          'No zkLogin proof is applied; refusing to return a plain signature',
-        )
+        throw new ZKProofNotAppliedError()
       }
       return { signature, bytes }
     }

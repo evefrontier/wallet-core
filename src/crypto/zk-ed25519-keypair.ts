@@ -20,7 +20,8 @@ const ZKEd25519KeypairBase = withZKProofHandling(Ed25519Keypair)
  * through `applyZKProof`. Once you call `applyZKProof` with your ZK Login proof data, subsequent
  * calls to `signWithIntent`, `signTransaction`, and `signPersonalMessage` will produce zkLogin signatures.
  * Without proof data applied, it behaves identically to the underlying Mysten Labs class
- * (call `requireZKProof()` to make signing throw instead).
+ * (call `requireZKProof()` to make signing throw `ZKProofNotAppliedError`
+ * instead).
  *
  * `toSuiAddress()` and `getPublicKey()` always describe the ephemeral key, not
  * the zkLogin address, even after a proof is applied. Set the zkLogin address

@@ -7,6 +7,7 @@ import { fromBase64, toBase64 } from '@mysten/sui/utils'
 import { parseZkLoginSignature } from '@mysten/sui/zklogin'
 import { describe, expect, it } from 'vitest'
 import { ZKSecp256r1Keypair } from '#src/crypto/zk-secp256r1-keypair'
+import { describeRequireZKProof } from '#tests/crypto/require-zk-proof'
 import { zkpdBase } from '#tests/crypto/zk-proof-data'
 import { Uint8ArrayFromHex } from '#tests/test-utils/index'
 
@@ -23,6 +24,8 @@ describe('zk-secp256r1-keypair (a Keypair/Signer that can ZK sign)', () => {
       expect(() => sut.applyZKProof(zkpdBase)).not.toThrow()
     })
   })
+
+  describeRequireZKProof(() => new ZKSecp256r1Keypair(), 'Secp256r1')
 
   it('should create the same keypair from the same seed', () => {
     const seed =

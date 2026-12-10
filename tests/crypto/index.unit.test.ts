@@ -9,6 +9,7 @@ import {
   withZKProofHandling,
   ZKEd25519Keypair,
   ZKProofHandler,
+  ZKProofNotAppliedError,
   ZKSecp256r1Keypair,
   ZKWebCryptoSigner,
 } from '#src/crypto'
@@ -29,6 +30,7 @@ describe('crypto exports', () => {
 
   it('should export ZK proof handling utilities', () => {
     expect(ZKProofHandler).toBe(zkCommon.ZKProofHandler)
+    expect(ZKProofNotAppliedError).toBe(zkCommon.ZKProofNotAppliedError)
     expect(isPartialZKLoginSignature).toBe(zkCommon.isPartialZKLoginSignature)
     expect(createZkLoginSignature).toBe(ExpectedCreateZkLoginSignature)
     expect(getZkProofResponseErrorMessage).toBe(

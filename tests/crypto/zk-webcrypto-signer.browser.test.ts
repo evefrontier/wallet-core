@@ -7,6 +7,7 @@ import { fromBase64, toBase64 } from '@mysten/sui/utils'
 import { parseZkLoginSignature } from '@mysten/sui/zklogin'
 import { describe, expect, it } from 'vitest'
 import { ZKWebCryptoSigner } from '#src/crypto'
+import { describeRequireZKProof } from '#tests/crypto/require-zk-proof'
 import { zkpdBase } from '#tests/crypto/zk-proof-data'
 
 describe('ZKWebCryptoSigner', async () => {
@@ -33,6 +34,8 @@ describe('ZKWebCryptoSigner', async () => {
       expect(() => sut.applyZKProof(zkpdBase)).not.toThrow()
     })
   })
+
+  describeRequireZKProof(() => ZKWebCryptoSigner.generate(), 'Secp256r1')
 
   it('should apply the given proof data', async () => {
     const sut = await ZKWebCryptoSigner.generate()

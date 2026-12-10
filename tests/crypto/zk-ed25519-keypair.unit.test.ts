@@ -7,6 +7,7 @@ import { fromBase64, toBase64 } from '@mysten/sui/utils'
 import { parseZkLoginSignature } from '@mysten/sui/zklogin'
 import { describe, expect, it } from 'vitest'
 import { ZKEd25519Keypair } from '#src/crypto/zk-ed25519-keypair'
+import { describeRequireZKProof } from '#tests/crypto/require-zk-proof'
 import { zkpdBase } from '#tests/crypto/zk-proof-data'
 import {
   toZKEd25519KeypairData,
@@ -42,28 +43,7 @@ describe('zk-ed25519-keypair (a Keypair/Signer that can ZK sign)', () => {
     })
   })
 
-  describe('requireZKProof', () => {
-    it('should throw instead of returning a plain signature without a proof', async () => {
-      const sut = ZKEd25519Keypair.generate()
-      expect(sut.hasZKProof()).toBe(false)
-      sut.requireZKProof()
-
-      await expect(
-        sut.signPersonalMessage(new Uint8Array([1])),
-      ).rejects.toThrow('No zkLogin proof')
-    })
-
-    it('should sign once a proof is applied', async () => {
-      const sut = ZKEd25519Keypair.generate()
-      sut.requireZKProof()
-      sut.applyZKProof(zkpdBase)
-
-      expect(sut.hasZKProof()).toBe(true)
-      await expect(
-        sut.signPersonalMessage(new Uint8Array([1])),
-      ).resolves.toBeDefined()
-    })
-  })
+  describeRequireZKProof(() => ZKEd25519Keypair.generate(), 'ED25519')
 
   it('should to and from ZKEd25519KeypairData correctly', () => {
     const ref = ZKEd25519Keypair.generate()

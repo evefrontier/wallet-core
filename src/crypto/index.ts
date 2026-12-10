@@ -58,6 +58,7 @@ export {
   isPartialZKLoginSignature,
   withZKProofHandling,
   ZKProofHandler,
+  ZKProofNotAppliedError,
 } from './zk-common'
 export {
   ZKEd25519Keypair,
