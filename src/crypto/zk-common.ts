@@ -250,6 +250,8 @@ export function withZKProofHandling<TBase extends Constructor<IntentSigner>>(
       bytes: Uint8Array,
       intent: IntentScope,
     ): Promise<SignatureWithBytes> {
+      // Refuse before the key signs, so a refused sign never uses the key.
+      this.zkProofHandler.assertProofIfRequired()
       const signatureWithBytes = await super.signWithIntent(bytes, intent)
       return this.zkProofHandler.processSignature(signatureWithBytes)
     }
@@ -302,6 +304,17 @@ export class ZKProofHandler {
    */
   requireZKProof(required = true): void {
     this.#requireProof = required
+  }
+
+  /**
+   * Throws {@link ZKProofNotAppliedError} when {@link requireZKProof} is set
+   * and no partial zkLogin signature is stored. Call it before signing, so a
+   * refused sign never uses the key.
+   */
+  assertProofIfRequired(): void {
+    if (this.#requireProof && !this.hasZKProof()) {
+      throw new ZKProofNotAppliedError()
+    }
   }
 
   /**
@@ -439,10 +452,8 @@ export class ZKProofHandler {
    */
   processSignature(signatureWithBytes: SignatureWithBytes): SignatureWithBytes {
     const { signature, bytes } = signatureWithBytes
+    this.assertProofIfRequired()
     if (this.#data.partialZkLoginSignature === undefined) {
-      if (this.#requireProof) {
-        throw new ZKProofNotAppliedError()
-      }
       return { signature, bytes }
     }
     const zkSignature = getZkLoginSignature({

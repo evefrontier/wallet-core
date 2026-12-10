@@ -7,7 +7,7 @@ import {
 } from '@mysten/sui/cryptography'
 import { fromBase64 } from '@mysten/sui/utils'
 import { parseZkLoginSignature } from '@mysten/sui/zklogin'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { type ZKProofHandling, ZKProofNotAppliedError } from '#src/crypto'
 import { zkpdBase } from '#tests/crypto/zk-proof-data'
 
@@ -45,6 +45,7 @@ export function describeRequireZKProof(
           const sut = await create()
           sut.requireZKProof()
           expect(sut.hasZKProof()).toBe(false)
+          const keySign = vi.spyOn(sut, 'sign')
 
           const error = await sign(sut).then(
             () => undefined,
@@ -54,6 +55,8 @@ export function describeRequireZKProof(
           expect(error).toBeInstanceOf(Error)
           expect((error as Error).name).toBe('ZKProofNotAppliedError')
           expect((error as Error).message).toBe(MESSAGE)
+          // Refused before the key signs: the key is never used.
+          expect(keySign).not.toHaveBeenCalled()
         })
 
         it('returns a zkLogin signature once a proof is applied', async () => {
@@ -61,8 +64,10 @@ export function describeRequireZKProof(
           sut.requireZKProof()
           sut.applyZKProof(zkpdBase)
           expect(sut.hasZKProof()).toBe(true)
+          const keySign = vi.spyOn(sut, 'sign')
 
           const { signature } = await sign(sut)
+          expect(keySign).toHaveBeenCalledOnce()
           const serialized = fromBase64(signature)
           expect(serialized[0]).toBe(SIGNATURE_SCHEME_TO_FLAG.ZkLogin)
           expect(
