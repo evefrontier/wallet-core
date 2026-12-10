@@ -11,9 +11,13 @@ name: MVR cache
 #   against the chain, and opens or updates one PR from the
 #   chore/mvr-cache-refresh branch. No diff, no PR.
 #
-# `refresh` opens the PR as a GitHub App (vars.MVR_PR_APP_CLIENT_ID,
-# secrets.MVR_PR_APP_PRIVATE_KEY) so the PR's checks run; a PR opened with
-# GITHUB_TOKEN starts no workflows. Without the App it fails on drift instead.
+# `refresh` builds with a read-only token and hands the regenerated files to
+# `publish`, which runs only git and gh with a write GITHUB_TOKEN. A PR opened
+# with GITHUB_TOKEN starts no pull_request workflows, so `publish` then
+# dispatches ci.yml and zizmor.yml on the PR branch: GitHub does run
+# workflow_dispatch events sent with GITHUB_TOKEN, and the required checks
+# (build, commitlint, zizmor) match by job name on the PR's head commit. No App
+# or personal token is needed.
 on:
   schedule:
     - cron: '17 6 * * *'
@@ -90,8 +94,14 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
-      # Writes (push, PR) use the App token below, not GITHUB_TOKEN.
+      # Read-only: this job runs npm code and setup actions. Writes happen in
+      # `publish`.
       contents: read
+    outputs:
+      changed: ${{ steps.drift.outputs.changed }}
+      base: ${{ steps.base.outputs.name }}
+      base-sha: ${{ steps.drift.outputs.base-sha }}
+      trigger: ${{ steps.trigger.outputs.description }}
     steps:
       # client_payload comes from another repo's workflow: validate it before
       # it reaches a PR body, and pass it only through env.
@@ -126,8 +136,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.base.outputs.name }}
-          # Full history, to tell the bot's commits on the PR branch from others.
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Bun
@@ -157,6 +165,8 @@ jobs:
         id: drift
         run: |
           files=(src/tenant/mvr/mvrCache.generated.ts src/tenant/mvr/objectRegistry.generated.ts)
+          # `publish` commits on exactly the commit this job built from.
+          echo "base-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if git diff --quiet -- "${files[@]}"; then
             echo "The committed cache matches MVR and the chain."
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -165,84 +175,98 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Fail on drift without the PR App
-        if: steps.drift.outputs.changed == 'true' && vars.MVR_PR_APP_CLIENT_ID == ''
-        run: |
-          echo "::error::The MVR cache differs from MVR/the chain, and MVR_PR_APP_CLIENT_ID is not set, so no PR can be opened. Run 'bun run gen:mvr', review and commit it."
-          exit 1
-
-      # Minted on every run with the App, not only on drift: a run without
-      # drift may still need to close a stale PR.
-      - name: Mint PR token
-        id: app-token
-        if: vars.MVR_PR_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - name: Hand the regenerated cache to publish
+        if: steps.drift.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          client-id: ${{ vars.MVR_PR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.MVR_PR_APP_PRIVATE_KEY }}
-          # Limited to this repo; only what pushing a branch and opening a PR need.
-          permission-contents: write
-          permission-pull-requests: write
+          name: mvr-cache
+          path: |
+            src/tenant/mvr/mvrCache.generated.ts
+            src/tenant/mvr/objectRegistry.generated.ts
+          if-no-files-found: error
+          retention-days: 1
 
+  # Only git and gh run here, so the write token never meets npm code.
+  publish:
+    needs: refresh
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push chore/mvr-cache-refresh
+      pull-requests: write # open, update or close its PR
+      actions: write # dispatch the required checks on it
+    env:
+      BRANCH: chore/mvr-cache-refresh
+      BASE: ${{ needs.refresh.outputs.base }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
       # The default branch already matches MVR and the chain (e.g. after a
       # manual regeneration landed), so an open refresh PR would only pin an
       # older snapshot.
       - name: Close a stale PR
-        if: steps.drift.outputs.changed == 'false' && vars.MVR_PR_APP_CLIENT_ID != ''
+        if: needs.refresh.outputs.changed == 'false'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          BASE: ${{ steps.base.outputs.name }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          branch="chore/mvr-cache-refresh"
-          existing="$(gh pr list --head "$branch" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
+          existing="$(gh pr list --head "$BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
           if [[ -n "$existing" ]]; then
             gh pr close "$existing" --delete-branch --comment "\`$BASE\` already matches MVR and the chain ([run]($RUN_URL)), so this refresh is no longer needed."
             echo "Closed stale PR #$existing"
           fi
 
+      - name: Checkout
+        if: needs.refresh.outputs.changed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.refresh.outputs.base-sha }}
+          # Full history, to tell the bot's commits on the PR branch from others.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Take the regenerated cache from refresh
+        if: needs.refresh.outputs.changed == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mvr-cache
+          path: src/tenant/mvr
+
       # One long-lived branch: a later run replaces the bot's commit and
       # updates the open PR instead of opening another. It never overwrites
       # commits someone else pushed to the branch.
       - name: Open or update the PR
-        if: steps.drift.outputs.changed == 'true' && vars.MVR_PR_APP_CLIENT_ID != ''
+        if: needs.refresh.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-          TRIGGER: ${{ steps.trigger.outputs.description }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BASE: ${{ steps.base.outputs.name }}
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER: ${{ needs.refresh.outputs.trigger }}
         run: |
-          branch="chore/mvr-cache-refresh"
           title="chore(tenant): regenerate MVR cache"
           files=(src/tenant/mvr/mvrCache.generated.ts src/tenant/mvr/objectRegistry.generated.ts)
 
-          # Commit as the App's bot user, which is also who pushes.
-          bot_name="${APP_SLUG}[bot]"
-          bot_id="$(gh api "users/${bot_name}" --jq .id)"
-          bot_email="${bot_id}+${bot_name}@users.noreply.github.com"
+          # GITHUB_TOKEN pushes as github-actions[bot]; commit as it too.
+          bot_name="github-actions[bot]"
+          bot_email="41898282+github-actions[bot]@users.noreply.github.com"
 
           gh auth setup-git
           git config user.name "$bot_name"
           git config user.email "$bot_email"
 
           # Expected remote tip for --force-with-lease; empty means "must not exist".
-          remote_sha="$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)"
+          remote_sha="$(git ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)"
           if [[ -n "$remote_sha" ]]; then
             git fetch --quiet origin "$remote_sha"
             others="$(git log --no-merges --format='%an <%ae>' "HEAD..$remote_sha" | grep -vxF "$bot_name <$bot_email>" | sort -u || true)"
             if [[ -n "$others" ]]; then
-              echo "::error::$branch has commits from someone other than $bot_name, so this run won't overwrite it. Merge or close its PR (or delete the branch) and rerun. Authors:"
+              echo "::error::$BRANCH has commits from someone other than $bot_name, so this run won't overwrite it. Merge or close its PR (or delete the branch) and rerun. Authors:"
               echo "$others"
               exit 1
             fi
           fi
 
-          git switch -c "$branch"
+          git switch -c "$BRANCH"
           git add -- "${files[@]}"
           git commit -m "$title"
           stat="$(git diff --stat HEAD~1 -- "${files[@]}")"
-          git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "HEAD:refs/heads/$branch"
+          git push --force-with-lease="refs/heads/$BRANCH:$remote_sha" origin "HEAD:refs/heads/$BRANCH"
 
           body="$(cat <<EOF
           Regenerated with \`bun run gen:mvr\` and checked against the chain by \`scripts/verify-mvr-cache.ts\`.
@@ -253,16 +277,22 @@ jobs:
           $stat
           \`\`\`
 
-          After merging, publish a release so consumers pick it up: Dependabot opens the bumps in evevault and dapps a day later (the install gate).
+          After merging, publish a release so consumers pick it up: Dependabot opens the bumps in evevault and dapps a couple of days later (the install gate plus cooldown).
+
+          The required checks run as manual (\`workflow_dispatch\`) runs of CI and zizmor on this branch, started by the refresh run; a PR opened by GitHub Actions starts no \`pull_request\` runs. To rerun them: \`gh workflow run ci.yml --ref $BRANCH\` and \`gh workflow run zizmor.yml --ref $BRANCH\`.
 
           The next refresh run replaces this branch's commit if it is the bot's only one. If you push a commit here, later runs stop updating this PR until it is merged or closed.
           EOF
           )"
 
-          existing="$(gh pr list --head "$branch" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
+          existing="$(gh pr list --head "$BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
           if [[ -n "$existing" ]]; then
             gh pr edit "$existing" --title "$title" --body "$body"
             echo "Updated PR #$existing"
           else
-            gh pr create --base "$BASE" --head "$branch" --title "$title" --body "$body"
+            gh pr create --base "$BASE" --head "$BRANCH" --title "$title" --body "$body"
           fi
+
+          # Start the required checks on the commit just pushed.
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run zizmor.yml --ref "$BRANCH"
