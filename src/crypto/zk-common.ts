@@ -250,6 +250,8 @@ export function withZKProofHandling<TBase extends Constructor<IntentSigner>>(
       bytes: Uint8Array,
       intent: IntentScope,
     ): Promise<SignatureWithBytes> {
+      // Refuse before the key signs, so a refused sign never uses the key.
+      this.zkProofHandler.assertProofIfRequired()
       const signatureWithBytes = await super.signWithIntent(bytes, intent)
       return this.zkProofHandler.processSignature(signatureWithBytes)
     }
@@ -296,12 +298,26 @@ export class ZKProofHandler {
   }
 
   /**
-   * Makes {@link processSignature} throw {@link ZKProofNotAppliedError} while
-   * no partial zkLogin signature is stored, instead of returning the plain
-   * signature unchanged.
+   * While no partial zkLogin signature is stored, makes signing throw
+   * {@link ZKProofNotAppliedError} instead of returning a plain signature.
+   * Signing through {@link withZKProofHandling} is refused by
+   * {@link assertProofIfRequired} before the key is used;
+   * {@link processSignature} checks again afterwards, in case the proof was
+   * removed while the key was signing.
    */
   requireZKProof(required = true): void {
     this.#requireProof = required
+  }
+
+  /**
+   * Throws {@link ZKProofNotAppliedError} when {@link requireZKProof} is set
+   * and no partial zkLogin signature is stored. Call it before signing, so a
+   * refused sign never uses the key.
+   */
+  assertProofIfRequired(): void {
+    if (this.#requireProof && !this.hasZKProof()) {
+      throw new ZKProofNotAppliedError()
+    }
   }
 
   /**
@@ -435,14 +451,15 @@ export class ZKProofHandler {
    *
    * If no partial zkLogin signature is stored, the original signature and bytes
    * are returned unchanged, unless {@link requireZKProof} was set, in which
-   * case this throws {@link ZKProofNotAppliedError}.
+   * case this throws {@link ZKProofNotAppliedError}. Signing through
+   * {@link withZKProofHandling} has already been refused before the key was
+   * used; this second check catches a proof removed while the key was
+   * signing, and covers direct callers such as `createZkLoginSignature`.
    */
   processSignature(signatureWithBytes: SignatureWithBytes): SignatureWithBytes {
     const { signature, bytes } = signatureWithBytes
+    this.assertProofIfRequired()
     if (this.#data.partialZkLoginSignature === undefined) {
-      if (this.#requireProof) {
-        throw new ZKProofNotAppliedError()
-      }
       return { signature, bytes }
     }
     const zkSignature = getZkLoginSignature({

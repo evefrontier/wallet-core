@@ -11,6 +11,7 @@ import {
   signWithIntent,
   type ZKProofData,
   ZKProofHandler,
+  ZKProofNotAppliedError,
 } from '#src/crypto'
 import {
   zkpdBase,
@@ -555,6 +556,33 @@ describe('ZKProofHandler', () => {
       expect(sut.getProofData().partialZkLoginSignature).toEqual(
         zkpdBase.partialZkLoginSignature,
       )
+    })
+  })
+
+  describe('assertProofIfRequired', () => {
+    it('does nothing when no proof is required', () => {
+      const sut = new ZKProofHandler()
+      expect(() => sut.assertProofIfRequired()).not.toThrow()
+    })
+
+    it('throws ZKProofNotAppliedError when required and no proof is applied', () => {
+      const sut = new ZKProofHandler()
+      sut.requireZKProof()
+      expect(() => sut.assertProofIfRequired()).toThrow(ZKProofNotAppliedError)
+    })
+
+    it('does nothing when required and a proof is applied', () => {
+      const sut = new ZKProofHandler()
+      sut.requireZKProof()
+      sut.applyZKProof(zkpdBase)
+      expect(() => sut.assertProofIfRequired()).not.toThrow()
+    })
+
+    it('does nothing after requireZKProof(false)', () => {
+      const sut = new ZKProofHandler()
+      sut.requireZKProof()
+      sut.requireZKProof(false)
+      expect(() => sut.assertProofIfRequired()).not.toThrow()
     })
   })
 })
