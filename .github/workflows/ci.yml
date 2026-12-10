@@ -5,6 +5,10 @@ on:
     branches:
       - 'main'
   pull_request:
+  # mvr-cache.yml's refresh job opens its PR with GITHUB_TOKEN, which starts
+  # no pull_request runs; it dispatches this workflow on the PR branch so the
+  # required checks run on the PR's head commit.
+  workflow_dispatch:
 
 permissions: {}
 
