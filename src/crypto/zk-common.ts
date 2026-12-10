@@ -195,10 +195,10 @@ export type ZKProofHandling = {
 
   /**
    * When `required` is true (the default for this call), signing throws
-   * {@link ZKProofNotAppliedError} while no partial zkLogin signature is stored instead of silently returning a
-   * plain signature from the ephemeral key. Use it wherever a plain signature
-   * would be a mistake (e.g. after a zkLogin session expired and its proof
-   * was cleared).
+   * {@link ZKProofNotAppliedError} while no partial zkLogin signature is
+   * stored, instead of silently returning a plain signature from the
+   * ephemeral key. Use it wherever a plain signature would be a mistake (e.g.
+   * after a zkLogin session expired and its proof was cleared).
    */
   requireZKProof(required?: boolean): void
 }

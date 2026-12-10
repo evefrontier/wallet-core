@@ -60,6 +60,7 @@ export function describeRequireZKProof(
           const sut = await create()
           sut.requireZKProof()
           sut.applyZKProof(zkpdBase)
+          expect(sut.hasZKProof()).toBe(true)
 
           const { signature } = await sign(sut)
           const serialized = fromBase64(signature)
