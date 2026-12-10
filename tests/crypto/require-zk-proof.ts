@@ -9,7 +9,10 @@ import { fromBase64 } from '@mysten/sui/utils'
 import { parseZkLoginSignature } from '@mysten/sui/zklogin'
 import { describe, expect, it, vi } from 'vitest'
 import { type ZKProofHandling, ZKProofNotAppliedError } from '#src/crypto'
-import { zkpdBase } from '#tests/crypto/zk-proof-data'
+import {
+  zkpdBase,
+  zkpdBaseWithoutPartialSignature,
+} from '#tests/crypto/zk-proof-data'
 
 type ZKSigner = Signer & ZKProofHandling
 
@@ -73,6 +76,25 @@ export function describeRequireZKProof(
           expect(
             parseZkLoginSignature(serialized.slice(1)).inputs.proofPoints,
           ).toStrictEqual(zkpdBase.partialZkLoginSignature?.proofPoints)
+        })
+
+        it('rejects with ZKProofNotAppliedError when the proof is removed mid-sign', async () => {
+          const sut = await create()
+          sut.requireZKProof()
+          sut.applyZKProof(zkpdBase)
+          // The early check passes; the proof is cleared while the key signs,
+          // so only the check in processSignature can refuse.
+          const keySign = sut.sign.bind(sut)
+          const spy = vi.spyOn(sut, 'sign').mockImplementation(async (b) => {
+            sut.applyZKProof(zkpdBaseWithoutPartialSignature, {
+              skipValidation: true,
+            })
+            return keySign(b)
+          })
+
+          await expect(sign(sut)).rejects.toThrow(ZKProofNotAppliedError)
+          expect(spy).toHaveBeenCalledOnce()
+          expect(sut.hasZKProof()).toBe(false)
         })
 
         it('returns the plain signature without requireZKProof()', async () => {

@@ -298,9 +298,12 @@ export class ZKProofHandler {
   }
 
   /**
-   * Makes {@link processSignature} throw {@link ZKProofNotAppliedError} while
-   * no partial zkLogin signature is stored, instead of returning the plain
-   * signature unchanged.
+   * While no partial zkLogin signature is stored, makes signing throw
+   * {@link ZKProofNotAppliedError} instead of returning a plain signature.
+   * Signing through {@link withZKProofHandling} is refused by
+   * {@link assertProofIfRequired} before the key is used;
+   * {@link processSignature} checks again afterwards, in case the proof was
+   * removed while the key was signing.
    */
   requireZKProof(required = true): void {
     this.#requireProof = required
@@ -448,7 +451,10 @@ export class ZKProofHandler {
    *
    * If no partial zkLogin signature is stored, the original signature and bytes
    * are returned unchanged, unless {@link requireZKProof} was set, in which
-   * case this throws {@link ZKProofNotAppliedError}.
+   * case this throws {@link ZKProofNotAppliedError}. Signing through
+   * {@link withZKProofHandling} has already been refused before the key was
+   * used; this second check catches a proof removed while the key was
+   * signing, and covers direct callers such as `createZkLoginSignature`.
    */
   processSignature(signatureWithBytes: SignatureWithBytes): SignatureWithBytes {
     const { signature, bytes } = signatureWithBytes
