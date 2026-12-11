@@ -22,15 +22,25 @@ export const MAX_UNKNOWN_WORLD_PACKAGES = 8
 
 const DEFAULT_TIMEOUT_MS = 5_000
 
-/** How long a refusal is reused, so a gateway cannot make every action query the chain. */
+/**
+ * How long a refusal is reused. It saves repeat lookups of the same id; a
+ * gateway sending new ids each time is bounded by
+ * {@link MAX_UNKNOWN_WORLD_PACKAGES} instead.
+ */
 const REFUSAL_CACHE_MS = 60_000
+
+/**
+ * How long an acceptance is reused. A package's lineage never changes, so
+ * this only limits how long a wrong answer from a fullnode could last.
+ */
+const ACCEPTANCE_CACHE_MS = 60 * 60_000
 
 /** Bounds the refusals kept per tenant against a gateway sending random ids. */
 const MAX_REFUSALS = 256
 
 interface TenantVersionCache {
-  /** Versions of a pinned package: a package's lineage never changes. */
-  accepted: Set<string>
+  /** Versions of a pinned package, with when they were checked. */
+  accepted: Map<string, number>
   /** Packages whose lineage holds no pinned package, with when they were checked. */
   refused: Map<string, number>
 }
@@ -47,7 +57,7 @@ export function clearWorldPackageVersionCache(): void {
 function tenantCache(tenant: TenantId): TenantVersionCache {
   let cache = versionCache.get(tenant)
   if (!cache) {
-    cache = { accepted: new Set(), refused: new Map() }
+    cache = { accepted: new Map(), refused: new Map() }
     versionCache.set(tenant, cache)
   }
   return cache
@@ -96,8 +106,8 @@ async function sharesLineage(
  *
  * Returns `[]` when the tenant has no pinned packages, when there are more
  * than {@link MAX_UNKNOWN_WORLD_PACKAGES} candidates to ask about, or when the
- * lookup fails or times out. Acceptances are cached for good, refusals for a
- * minute; a package the fullnode does not know yet is not cached.
+ * lookup fails or times out. Acceptances are cached for an hour, refusals for
+ * a minute; a package the fullnode does not know yet is not cached.
  * @category Utilities
  */
 export async function resolveWorldPackageVersions(
@@ -114,7 +124,11 @@ export async function resolveWorldPackageVersions(
     ...new Set(candidates.map((id) => normalizeSuiAddress(id))),
   ].filter((id) => !pinned.has(id))
   const toAsk = wanted.filter((id) => {
-    if (cache.accepted.has(id)) return false
+    const acceptedAt = cache.accepted.get(id)
+    if (acceptedAt !== undefined) {
+      if (now() - acceptedAt < ACCEPTANCE_CACHE_MS) return false
+      cache.accepted.delete(id)
+    }
     const refusedAt = cache.refused.get(id)
     if (refusedAt === undefined) return true
     if (now() - refusedAt < REFUSAL_CACHE_MS) return false
@@ -154,7 +168,7 @@ export async function resolveWorldPackageVersions(
       ])
       toAsk.forEach((id, i) => {
         if (answers[i] === true) {
-          cache.accepted.add(id)
+          cache.accepted.set(id, now())
           cache.refused.delete(id)
         } else if (answers[i] === false) {
           refuse(cache, id, now())

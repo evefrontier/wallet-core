@@ -169,7 +169,51 @@ describe('resolveWorldPackageVersions', () => {
     expect(second.listPackageVersions).not.toHaveBeenCalled()
   })
 
-  it('caches acceptances for good and refusals for a minute', async () => {
+  it('caches acceptances for an hour, then asks again', async () => {
+    const { client, listPackageVersions } = fullnode()
+    let now = 0
+    const options = { now: () => now }
+
+    await resolveWorldPackageVersions(
+      client,
+      TenantId.TAUCETI,
+      [OLDER],
+      options,
+    )
+    now = 3_599_999
+    await expect(
+      resolveWorldPackageVersions(client, TenantId.TAUCETI, [OLDER], options),
+    ).resolves.toEqual([OLDER])
+    expect(listPackageVersions).toHaveBeenCalledOnce()
+
+    now = 3_600_000
+    await expect(
+      resolveWorldPackageVersions(client, TenantId.TAUCETI, [OLDER], options),
+    ).resolves.toEqual([OLDER])
+    expect(listPackageVersions).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops accepting an expired package the fullnode no longer vouches for', async () => {
+    const lineages: Lineages = [[OLDER, ...PINNED]]
+    const { client } = fullnode(lineages)
+    let now = 0
+    const options = { now: () => now }
+
+    await resolveWorldPackageVersions(
+      client,
+      TenantId.TAUCETI,
+      [OLDER],
+      options,
+    )
+    lineages[0] = [...PINNED]
+    lineages.push([OLDER])
+    now = 3_600_000
+    await expect(
+      resolveWorldPackageVersions(client, TenantId.TAUCETI, [OLDER], options),
+    ).resolves.toEqual([])
+  })
+
+  it('caches refusals for a minute', async () => {
     const { client, listPackageVersions } = fullnode()
     let now = 0
     const options = { now: () => now }
