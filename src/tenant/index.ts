@@ -17,6 +17,8 @@
  * - `EVE_PACKAGE_ID_BY_TENANT` exposes the EVE package ID lookup directly
  * - `deriveEntityObjectId` / `getTenantEntityDerivation` derive a world
  *   entity's object id from its item id and the tenant
+ * - `resolveUpgradedWorldPackageIds` finds world packages upgraded on chain
+ *   since the embedded MVR cache was generated
  *
  * ### Quick example
  *
@@ -38,3 +40,4 @@ export {
   type WorldTypeKey,
 } from './mvr/worldTypeKeys'
 export * from './tenants'
+export * from './upgrades'

@@ -136,7 +136,9 @@ export interface SponsoredTransactionApiContext {
    * Extra world package ids entity actions may call, on top of those the MVR
    * cache knows for the token's tenant. Needed for tenants whose tier the
    * cache does not cover yet (uat, ptu, live); without any known ids, entity
-   * verification fails. Only used when `expectedSender` is set.
+   * verification fails. Only used when `expectedSender` is set. To follow a
+   * world contract upgrade without a regenerated cache, pass the result of
+   * `resolveUpgradedWorldPackageIds` from `@evefrontier/wallet-core/tenant`.
    */
   worldPackageIds?: readonly string[]
   /**
