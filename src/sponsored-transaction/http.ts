@@ -1,4 +1,3 @@
-import type { SuiGraphQLClient } from '@mysten/sui/graphql'
 import { Transaction } from '@mysten/sui/transactions'
 import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils'
 import { decodeEveClaims } from '#src/jwt'
@@ -9,6 +8,7 @@ import {
   getTenantWorldPackageIds,
   resolveWorldPackageVersions,
   TenantId,
+  type WorldPackageVersionsClient,
 } from '#src/tenant'
 import {
   isNonEmptyString,
@@ -145,17 +145,21 @@ export interface SponsoredTransactionApiContext {
    */
   worldPackageIds?: readonly string[]
   /**
-   * Sui GraphQL client used to follow world contract upgrades. When the
-   * prepared bytes call a package the MVR cache does not pin for the token's
-   * tenant, the chain is asked whether it is a version (older or newer) of a
-   * pinned package; if so it is allowed. Actions that call only pinned
-   * packages make no extra request. If the lookup fails, the unknown package
-   * is refused as before. A fresh redeploy (new packages,
-   * registry and derived ids) still needs a new MVR cache. Answers are cached
-   * per client, so pass the same instance on every call. Only used when
-   * `expectedSender` is set.
+   * Sui gRPC client (a `SuiGrpcClient`) used to follow world contract
+   * upgrades. When the prepared bytes call a package the MVR cache does not
+   * pin for the token's tenant, the fullnode is asked whether it is a version
+   * (older or newer) of a pinned package; if so it is allowed. Actions that
+   * call only pinned packages make no extra request. The lookup gives up
+   * after 5 seconds; if it fails, the unknown package is refused as before.
+   * A fresh redeploy (new packages, registry and derived ids) still needs a
+   * new MVR cache. Only used when `expectedSender` is set.
    */
-  suiGraphQLClient?: SuiGraphQLClient
+  suiGrpcClient?: WorldPackageVersionsClient
+  /**
+   * Called when a world package lookup fails or times out, so a refusal that
+   * follows an outage can be told apart from a refused package.
+   */
+  onWorldPackageLookupError?: (error: unknown) => void
   /**
    * The world `ObjectRegistry` shared object, which entity and character
    * object ids are derived from. Overrides the generated value for the
@@ -307,7 +311,7 @@ async function withWorldUpgrades(
   if (
     expectation.kind === 'address-alias' ||
     expectation.tenantId === undefined ||
-    context.suiGraphQLClient === undefined
+    context.suiGrpcClient === undefined
   ) {
     return expectation
   }
@@ -322,9 +326,12 @@ async function withWorldUpgrades(
   )
   if (unknown.length === 0) return expectation
   const versions = await resolveWorldPackageVersions(
-    context.suiGraphQLClient,
+    context.suiGrpcClient,
     expectation.tenantId,
     unknown,
+    context.onWorldPackageLookupError
+      ? { onError: context.onWorldPackageLookupError }
+      : {},
   )
   if (versions.length === 0) return expectation
   return {

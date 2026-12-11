@@ -79,11 +79,12 @@
  * ### Following world upgrades
  *
  * A world contract upgrade gives each world package a new id. Pass a
- * `suiGraphQLClient` (the same instance on every call) and verification also
- * accepts any version, older or newer, of the packages the MVR cache pins for
- * the token's tenant, asking the chain only when the bytes call a package it
- * does not pin. Any other package is still refused, and a failed lookup
- * refuses it too. A fresh redeploy still needs a new MVR cache.
+ * `suiGrpcClient` and verification also accepts any version, older or newer,
+ * of the packages the MVR cache pins for the token's tenant, asking the
+ * fullnode only when the bytes call a package it does not pin. Any other
+ * package is still refused, and a failed or timed-out lookup refuses it too
+ * (`onWorldPackageLookupError` reports it). A fresh redeploy still needs a new
+ * MVR cache.
  *
  * ### Setting up a manifest
  *

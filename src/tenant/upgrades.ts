@@ -1,122 +1,169 @@
-import type { SuiGraphQLClient } from '@mysten/sui/graphql'
+import type { SuiGrpcClient } from '@mysten/sui/grpc'
 import { normalizeSuiAddress } from '@mysten/sui/utils'
 import { getTenantWorldPackageIds, type TenantId } from './tenants'
 
-// `packageAt` with no bound is the latest version of the package with the
-// same original id. Two package ids with the same latest version are versions
-// of one package, published by whoever holds its UpgradeCap.
-const LATEST_PACKAGES_QUERY = `
-  query LatestPackages($keys: [PackageKey!]!) {
-    multiGetPackages(keys: $keys) {
-      packageAt {
-        address
-      }
-    }
-  }
-`
+/** The part of a {@link SuiGrpcClient} the lookup uses. */
+export type WorldPackageVersionsClient = Pick<
+  SuiGrpcClient,
+  'movePackageService'
+>
 
-interface LatestPackagesQueryResponse {
-  multiGetPackages: ({ packageAt: { address: string } | null } | null)[]
+export interface ResolveWorldPackageVersionsOptions {
+  /** Gives up on the whole lookup after this long. Defaults to 5 seconds. */
+  timeoutMs?: number
+  /** Called when the lookup fails or times out, before it is treated as a refusal. */
+  onError?: (error: unknown) => void
+  /** Clock, for tests. */
+  now?: () => number
 }
+
+/** A real action calls at most the world packages; more unknown ids is not an upgrade. */
+export const MAX_UNKNOWN_WORLD_PACKAGES = 8
+
+const DEFAULT_TIMEOUT_MS = 5_000
 
 /** How long a refusal is reused, so a gateway cannot make every action query the chain. */
 const REFUSAL_CACHE_MS = 60_000
 
+/** Bounds the refusals kept per tenant against a gateway sending random ids. */
+const MAX_REFUSALS = 256
+
 interface TenantVersionCache {
-  /** Versions of a pinned package: never changes once true. */
+  /** Versions of a pinned package: a package's lineage never changes. */
   accepted: Set<string>
-  /** Packages seen not to be, with when they were checked. */
+  /** Packages whose lineage holds no pinned package, with when they were checked. */
   refused: Map<string, number>
 }
 
-const versionCache = new WeakMap<
-  SuiGraphQLClient,
-  Map<TenantId, TenantVersionCache>
->()
+// Lineage is a fact about the chain, not about a client, so the cache is
+// shared by every client: consumers that build a client per call still hit it.
+const versionCache = new Map<TenantId, TenantVersionCache>()
 
-function tenantCache(
-  client: SuiGraphQLClient,
-  tenant: TenantId,
-): TenantVersionCache {
-  let byTenant = versionCache.get(client)
-  if (!byTenant) {
-    byTenant = new Map()
-    versionCache.set(client, byTenant)
-  }
-  let cache = byTenant.get(tenant)
+/** Empties the lineage cache. For tests. @internal */
+export function clearWorldPackageVersionCache(): void {
+  versionCache.clear()
+}
+
+function tenantCache(tenant: TenantId): TenantVersionCache {
+  let cache = versionCache.get(tenant)
   if (!cache) {
     cache = { accepted: new Set(), refused: new Map() }
-    byTenant.set(tenant, cache)
+    versionCache.set(tenant, cache)
   }
   return cache
 }
 
-/** The latest version of each package in `ids`, in order; `undefined` on any failure. */
-async function latestVersions(
-  client: SuiGraphQLClient,
-  ids: readonly string[],
-): Promise<(string | null)[] | undefined> {
-  try {
-    const result = await client.query<LatestPackagesQueryResponse>({
-      query: LATEST_PACKAGES_QUERY,
-      variables: { keys: ids.map((address) => ({ address })) },
-    })
-    const packages = result.data?.multiGetPackages
-    if (result.errors?.length || packages?.length !== ids.length) {
-      return undefined
-    }
-    return packages.map((pkg) => {
-      const address = pkg?.packageAt?.address
-      return typeof address === 'string' ? normalizeSuiAddress(address) : null
-    })
-  } catch {
-    return undefined
+function refuse(cache: TenantVersionCache, id: string, at: number): void {
+  cache.refused.set(id, at)
+  // Map keeps insertion order, so the first entry is the oldest.
+  while (cache.refused.size > MAX_REFUSALS) {
+    const oldest = cache.refused.keys().next().value
+    if (oldest === undefined) break
+    cache.refused.delete(oldest)
   }
 }
 
 /**
+ * Whether `candidate` is a version of a package in `pinned`: `true` or
+ * `false` when the fullnode answers, `undefined` when it does not know the
+ * package or the answer is incomplete (not cached, so it is asked again).
+ */
+async function sharesLineage(
+  client: WorldPackageVersionsClient,
+  candidate: string,
+  pinned: ReadonlySet<string>,
+  signal: AbortSignal,
+): Promise<boolean | undefined> {
+  const { response } = await client.movePackageService.listPackageVersions(
+    { packageId: candidate },
+    { abort: signal },
+  )
+  const versions = response.versions.flatMap((v) =>
+    v.packageId ? [normalizeSuiAddress(v.packageId)] : [],
+  )
+  if (versions.some((id) => pinned.has(id))) return true
+  if (versions.length === 0 || response.nextPageToken?.length) return undefined
+  return false
+}
+
+/**
  * Which of `candidates` are versions (older or newer) of a world package the
- * MVR cache pins for `tenant`, asking the chain. A world contract upgrade
- * gives each package a new id; this lets callers accept every version of our
- * packages without a new MVR cache, while refusing any other package.
+ * MVR cache pins for `tenant`, read from the fullnode's package lineage. A
+ * world contract upgrade gives each package a new id; this lets callers
+ * accept every version of our packages without a new MVR cache, while
+ * refusing any other package. Only the holder of a package's UpgradeCap can
+ * add to its lineage.
  *
- * Returns `[]` when the lookup fails or the tenant has no pinned packages.
- * Accepted answers are cached for good (a package's lineage never changes);
- * refusals for a minute.
+ * Returns `[]` when the tenant has no pinned packages, when there are more
+ * than {@link MAX_UNKNOWN_WORLD_PACKAGES} candidates to ask about, or when the
+ * lookup fails or times out. Acceptances are cached for good, refusals for a
+ * minute; a package the fullnode does not know yet is not cached.
  * @category Utilities
  */
 export async function resolveWorldPackageVersions(
-  client: SuiGraphQLClient,
+  client: WorldPackageVersionsClient,
   tenant: TenantId,
   candidates: readonly string[],
-  now: () => number = Date.now,
+  options: ResolveWorldPackageVersionsOptions = {},
 ): Promise<string[]> {
-  const pinned = getTenantWorldPackageIds(tenant)
-  if (pinned.length === 0) return []
-  const cache = tenantCache(client, tenant)
-  const wanted = [...new Set(candidates.map((id) => normalizeSuiAddress(id)))]
+  const now = options.now ?? Date.now
+  const pinned = new Set(getTenantWorldPackageIds(tenant))
+  if (pinned.size === 0) return []
+  const cache = tenantCache(tenant)
+  const wanted = [
+    ...new Set(candidates.map((id) => normalizeSuiAddress(id))),
+  ].filter((id) => !pinned.has(id))
   const toAsk = wanted.filter((id) => {
     if (cache.accepted.has(id)) return false
     const refusedAt = cache.refused.get(id)
-    return refusedAt === undefined || now() - refusedAt >= REFUSAL_CACHE_MS
+    if (refusedAt === undefined) return true
+    if (now() - refusedAt < REFUSAL_CACHE_MS) return false
+    cache.refused.delete(id)
+    return true
   })
 
-  if (toAsk.length > 0) {
-    const latest = await latestVersions(client, [...pinned, ...toAsk])
-    if (latest !== undefined) {
-      const pinnedLatest = new Set(latest.slice(0, pinned.length))
+  if (toAsk.length > MAX_UNKNOWN_WORLD_PACKAGES) {
+    options.onError?.(
+      new Error(
+        `Refusing to look up ${toAsk.length} unknown packages; at most ${MAX_UNKNOWN_WORLD_PACKAGES} are checked`,
+      ),
+    )
+  } else if (toAsk.length > 0) {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(new Error('World package lookup timed out'))
+      }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+    })
+    try {
+      const answers = await Promise.race([
+        Promise.all(
+          // One failed package (e.g. not found) must not fail the others.
+          toAsk.map((id) =>
+            sharesLineage(client, id, pinned, controller.signal).catch(
+              (error: unknown) => {
+                options.onError?.(error)
+                return undefined
+              },
+            ),
+          ),
+        ),
+        timeout,
+      ])
       toAsk.forEach((id, i) => {
-        const candidateLatest = latest[pinned.length + i]
-        if (
-          typeof candidateLatest === 'string' &&
-          pinnedLatest.has(candidateLatest)
-        ) {
+        if (answers[i] === true) {
           cache.accepted.add(id)
           cache.refused.delete(id)
-        } else {
-          cache.refused.set(id, now())
+        } else if (answers[i] === false) {
+          refuse(cache, id, now())
         }
       })
+    } catch (error) {
+      options.onError?.(error)
+    } finally {
+      clearTimeout(timer)
     }
   }
   return wanted.filter((id) => cache.accepted.has(id))

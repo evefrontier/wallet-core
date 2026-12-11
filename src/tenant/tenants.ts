@@ -252,7 +252,7 @@ export const EVE_PACKAGE_ID_BY_TENANT = Object.fromEntries(
  * The latest package id of each of the tenant's world packages, as the MVR
  * cache records it, normalized. Empty when the tenant's tier is not in the
  * cache. Used to pin which packages a gateway-built transaction may call.
- * With a `suiGraphQLClient` in the sponsored-transaction context, any other
+ * With a `suiGrpcClient` in the sponsored-transaction context, any other
  * version (older or newer) of these packages is accepted too (see
  * `resolveWorldPackageVersions`); calling an older version is only as safe as
  * the world contracts' own version checks. Type-origin ids stay available

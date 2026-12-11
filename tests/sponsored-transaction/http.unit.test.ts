@@ -1,6 +1,6 @@
 import { Transaction, type TransactionArgument } from '@mysten/sui/transactions'
 import { toBase58, toBase64 } from '@mysten/sui/utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   executeSponsoredTransaction,
   fetchUnsignedAddressAliasTransaction,
@@ -11,6 +11,7 @@ import {
   type SponsoredTransactionInput,
 } from '#src/sponsored-transaction'
 import {
+  clearWorldPackageVersionCache,
   deriveEntityObjectId,
   type EntityDerivation,
   getTenantEntityDerivation,
@@ -858,37 +859,44 @@ describe('executeSponsoredTransaction', () => {
       const STRANGER = `0x${'e'.repeat(64)}`
       const PINNED = getTenantWorldPackageIds(TenantId.TAUCETI)
 
+      beforeEach(() => clearWorldPackageVersionCache())
+
       /**
-       * A GraphQL client for a chain where the pinned packages, UPGRADED and
-       * OLDER are versions of one package whose latest is UPGRADED, and any
-       * other id is not a package. `offline` fails every request.
+       * A gRPC client for a chain where the pinned packages, UPGRADED and
+       * OLDER are versions of one package, STRANGER is a package of its own,
+       * and any other id is not found.
+       * `offline` fails every request.
        */
-      const graphQL = (offline: boolean | (() => boolean) = false) =>
-        ({
-          query: vi.fn(
-            async ({
-              variables,
-            }: {
-              variables: { keys: { address: string }[] }
-            }) => {
-              if (typeof offline === 'function' ? offline() : offline) {
-                throw new Error('offline')
-              }
-              const family = new Set([...PINNED, UPGRADED, OLDER])
-              return {
-                data: {
-                  multiGetPackages: variables.keys.map(({ address }) =>
-                    family.has(address)
-                      ? { packageAt: { address: UPGRADED } }
-                      : null,
-                  ),
-                },
-              }
-            },
-          ),
-        }) as unknown as NonNullable<
-          SponsoredTransactionApiContext['suiGraphQLClient']
-        >
+      const grpc = (offline: boolean | (() => boolean) = false) => {
+        const lineage = [...PINNED, UPGRADED, OLDER]
+        const listPackageVersions = vi.fn(
+          async ({ packageId }: { packageId?: string }) => {
+            if (typeof offline === 'function' ? offline() : offline) {
+              throw new Error('offline')
+            }
+            if (packageId === STRANGER) {
+              return { response: { versions: [{ packageId: STRANGER }] } }
+            }
+            if (!packageId || !lineage.includes(packageId)) {
+              throw new Error('NOT_FOUND')
+            }
+            return {
+              response: {
+                versions: lineage.map((id) => ({ packageId: id })),
+              },
+            }
+          },
+        )
+        return {
+          movePackageService: { listPackageVersions },
+        } as unknown as NonNullable<
+          SponsoredTransactionApiContext['suiGrpcClient']
+        > & {
+          movePackageService: {
+            listPackageVersions: typeof listPackageVersions
+          }
+        }
+      }
 
       it.each([
         ['a newer', UPGRADED],
@@ -900,23 +908,25 @@ describe('executeSponsoredTransaction', () => {
 
           await expect(
             prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
-              suiGraphQLClient: graphQL(),
+              suiGrpcClient: grpc(),
             }),
           ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
         },
       )
 
-      it('asks the chain only when the bytes call an unpinned package', async () => {
+      it('asks the fullnode only when the bytes call an unpinned package', async () => {
         const bcsDataB64Bytes = await detachBytes(
           TAUCETI_WORLD,
           taucetiEntity('42'),
         )
-        const suiGraphQLClient = graphQL()
+        const suiGrpcClient = grpc()
 
         await expect(
-          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGrpcClient }),
         ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
-        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).not.toHaveBeenCalled()
       })
 
       it('refuses a package that is not a version of a pinned one', async () => {
@@ -924,7 +934,7 @@ describe('executeSponsoredTransaction', () => {
 
         await expect(
           prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
-            suiGraphQLClient: graphQL(),
+            suiGrpcClient: grpc(),
           }),
         ).rejects.toMatchObject({ code: 'verification_failed' })
       })
@@ -934,7 +944,7 @@ describe('executeSponsoredTransaction', () => {
 
         await expect(
           prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
-            suiGraphQLClient: graphQL(true),
+            suiGrpcClient: grpc(true),
           }),
         ).rejects.toMatchObject({ code: 'verification_failed' })
       })
@@ -942,15 +952,17 @@ describe('executeSponsoredTransaction', () => {
       it('remembers accepted and refused packages', async () => {
         const accepted = await detachBytes(UPGRADED, taucetiEntity('42'))
         const refused = await detachBytes(STRANGER, taucetiEntity('42'))
-        const suiGraphQLClient = graphQL()
+        const suiGrpcClient = grpc()
 
         for (const bytes of [accepted, accepted, refused, refused]) {
           await prepare(MANIFEST_DETACH_INPUT, bytes, {
-            suiGraphQLClient,
+            suiGrpcClient,
           }).catch(() => undefined)
         }
 
-        expect(suiGraphQLClient.query).toHaveBeenCalledTimes(2)
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).toHaveBeenCalledTimes(2)
       })
 
       it('accepts a mix of pinned and upgraded calls with one lookup', async () => {
@@ -963,12 +975,14 @@ describe('executeSponsoredTransaction', () => {
               arguments: [entity],
             }),
         )
-        const suiGraphQLClient = graphQL()
+        const suiGrpcClient = grpc()
 
         await expect(
-          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGrpcClient }),
         ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
-        expect(suiGraphQLClient.query).toHaveBeenCalledOnce()
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).toHaveBeenCalledOnce()
       })
 
       it('keeps context-supplied packages next to upgraded ones', async () => {
@@ -985,18 +999,20 @@ describe('executeSponsoredTransaction', () => {
         await expect(
           prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
             worldPackageIds: [WORLD],
-            suiGraphQLClient: graphQL(),
+            suiGrpcClient: grpc(),
           }),
         ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
       })
 
-      it('refuses undecodable bytes without asking the chain', async () => {
-        const suiGraphQLClient = graphQL()
+      it('refuses undecodable bytes without asking the fullnode', async () => {
+        const suiGrpcClient = grpc()
 
         await expect(
-          prepare(MANIFEST_DETACH_INPUT, 'AAEC', { suiGraphQLClient }),
+          prepare(MANIFEST_DETACH_INPUT, 'AAEC', { suiGrpcClient }),
         ).rejects.toMatchObject({ code: 'verification_failed' })
-        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).not.toHaveBeenCalled()
       })
 
       it('refuses an upgraded call next to a stranger call', async () => {
@@ -1012,7 +1028,7 @@ describe('executeSponsoredTransaction', () => {
 
         await expect(
           prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
-            suiGraphQLClient: graphQL(),
+            suiGrpcClient: grpc(),
           }),
         ).rejects.toMatchObject({
           code: 'verification_failed',
@@ -1025,7 +1041,7 @@ describe('executeSponsoredTransaction', () => {
 
         await expect(
           prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
-            suiGraphQLClient: graphQL(),
+            suiGrpcClient: grpc(),
           }),
         ).rejects.toMatchObject({ code: 'verification_failed' })
       })
@@ -1041,12 +1057,12 @@ describe('executeSponsoredTransaction', () => {
 
         await expect(
           prepare(MANIFEST_CREATE_INPUT, bcsDataB64Bytes, {
-            suiGraphQLClient: graphQL(),
+            suiGrpcClient: grpc(),
           }),
         ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
       })
 
-      it('does not ask the chain about framework calls', async () => {
+      it('does not ask the fullnode about framework calls', async () => {
         const bcsDataB64Bytes = await ownerRequestBytes(
           TAUCETI_WORLD,
           taucetiEntity('42'),
@@ -1061,27 +1077,31 @@ describe('executeSponsoredTransaction', () => {
             })
           },
         )
-        const suiGraphQLClient = graphQL()
+        const suiGrpcClient = grpc()
 
         await expect(
-          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGrpcClient }),
         ).rejects.toMatchObject({ code: 'verification_failed' })
-        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).not.toHaveBeenCalled()
       })
 
       it('asks again after a failed lookup', async () => {
         const bcsDataB64Bytes = await detachBytes(UPGRADED, taucetiEntity('42'))
         let offline = true
-        const suiGraphQLClient = graphQL(() => offline)
+        const suiGrpcClient = grpc(() => offline)
 
         await expect(
-          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGrpcClient }),
         ).rejects.toMatchObject({ code: 'verification_failed' })
         offline = false
         await expect(
-          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGrpcClient }),
         ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
-        expect(suiGraphQLClient.query).toHaveBeenCalledTimes(2)
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).toHaveBeenCalledTimes(2)
       })
 
       it('does not look up packages for an unknown tenant', async () => {
@@ -1089,21 +1109,38 @@ describe('executeSponsoredTransaction', () => {
           UPGRADED,
           deriveEntityObjectId('nosuch', '42', OVERRIDE),
         )
-        const suiGraphQLClient = graphQL()
+        const suiGrpcClient = grpc()
 
         await expect(
           prepare(
             MANIFEST_DETACH_INPUT,
             bcsDataB64Bytes,
-            { ...OVERRIDE, worldPackageIds: [WORLD], suiGraphQLClient },
+            { ...OVERRIDE, worldPackageIds: [WORLD], suiGrpcClient },
             tokenWithPayload({ tenant: 'nosuch' }),
           ),
         ).rejects.toMatchObject({ code: 'verification_failed' })
-        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).not.toHaveBeenCalled()
+      })
+
+      it('reports a failed lookup to onWorldPackageLookupError', async () => {
+        const bcsDataB64Bytes = await detachBytes(UPGRADED, taucetiEntity('42'))
+        const onWorldPackageLookupError = vi.fn()
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
+            suiGrpcClient: grpc(true),
+            onWorldPackageLookupError,
+          }),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+        expect(onWorldPackageLookupError).toHaveBeenCalledWith(
+          expect.objectContaining({ message: 'offline' }),
+        )
       })
 
       it('does not look up packages without expectedSender', async () => {
-        const suiGraphQLClient = graphQL()
+        const suiGrpcClient = grpc()
         const { context } = contextWithResponse(
           jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
           TAUCETI_TOKEN,
@@ -1111,10 +1148,12 @@ describe('executeSponsoredTransaction', () => {
 
         await fetchUnsignedSponsoredTransaction(MANIFEST_DETACH_INPUT, {
           ...context,
-          suiGraphQLClient,
+          suiGrpcClient,
         })
 
-        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+        expect(
+          suiGrpcClient.movePackageService.listPackageVersions,
+        ).not.toHaveBeenCalled()
       })
     })
 
