@@ -9,7 +9,11 @@ import type { AddressAliasRequest } from './http'
 import { SponsoredTransactionError } from './http'
 
 const SUI_FRAMEWORK = normalizeSuiAddress('0x2')
-const FRAMEWORK_PACKAGES = new Set([normalizeSuiAddress('0x1'), SUI_FRAMEWORK])
+/** The Move stdlib and Sui framework packages, normalized. */
+export const FRAMEWORK_PACKAGES: ReadonlySet<string> = new Set([
+  normalizeSuiAddress('0x1'),
+  SUI_FRAMEWORK,
+])
 
 /**
  * `module::function` names in `0x1`/`0x2` that an entity action may call

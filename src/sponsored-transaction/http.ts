@@ -1,9 +1,13 @@
+import type { SuiGraphQLClient } from '@mysten/sui/graphql'
+import { Transaction } from '@mysten/sui/transactions'
 import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils'
 import { decodeEveClaims } from '#src/jwt'
 import {
   deriveEntityObjectId,
   type EntityDerivation,
   getTenantEntityDerivation,
+  getTenantWorldPackageIds,
+  resolveWorldPackageVersions,
   TenantId,
 } from '#src/tenant'
 import {
@@ -15,6 +19,7 @@ import {
 import { SponsoredTransactionActions } from './actions'
 import {
   type EntityActionTarget,
+  FRAMEWORK_PACKAGES,
   type SponsoredTransactionExpectation,
   verifySponsoredTransactionBytes,
 } from './verify'
@@ -139,6 +144,18 @@ export interface SponsoredTransactionApiContext {
    * verification fails. Only used when `expectedSender` is set.
    */
   worldPackageIds?: readonly string[]
+  /**
+   * Sui GraphQL client used to follow world contract upgrades. When the
+   * prepared bytes call a package the MVR cache does not pin for the token's
+   * tenant, the chain is asked whether it is a version (older or newer) of a
+   * pinned package; if so it is allowed. Actions that call only pinned
+   * packages make no extra request. If the lookup fails, the unknown package
+   * is refused as before. A fresh redeploy (new packages,
+   * registry and derived ids) still needs a new MVR cache. Answers are cached
+   * per client, so pass the same instance on every call. Only used when
+   * `expectedSender` is set.
+   */
+  suiGraphQLClient?: SuiGraphQLClient
   /**
    * The world `ObjectRegistry` shared object, which entity and character
    * object ids are derived from. Overrides the generated value for the
@@ -265,19 +282,74 @@ function inputExpectation(
   }
 }
 
+/** The packages `bcsDataB64Bytes` calls; `[]` if it does not decode. */
+function calledPackages(bcsDataB64Bytes: string): string[] {
+  try {
+    return Transaction.from(bcsDataB64Bytes)
+      .getData()
+      .commands.flatMap((command) =>
+        command.MoveCall ? [normalizeSuiAddress(command.MoveCall.package)] : [],
+      )
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Adds upgrades of the tenant's world packages to `expectation`, asking the
+ * chain only when the bytes call a package that is not already allowed.
+ */
+async function withWorldUpgrades(
+  bcsDataB64Bytes: string,
+  context: SponsoredTransactionApiContext,
+  expectation: SponsoredTransactionExpectation,
+): Promise<SponsoredTransactionExpectation> {
+  if (
+    expectation.kind === 'address-alias' ||
+    expectation.tenantId === undefined ||
+    context.suiGraphQLClient === undefined
+  ) {
+    return expectation
+  }
+  const known = new Set(
+    [
+      ...getTenantWorldPackageIds(expectation.tenantId),
+      ...(expectation.worldPackageIds ?? []),
+    ].map((id) => normalizeSuiAddress(id)),
+  )
+  const unknown = calledPackages(bcsDataB64Bytes).filter(
+    (pkg) => !known.has(pkg) && !FRAMEWORK_PACKAGES.has(pkg),
+  )
+  if (unknown.length === 0) return expectation
+  const versions = await resolveWorldPackageVersions(
+    context.suiGraphQLClient,
+    expectation.tenantId,
+    unknown,
+  )
+  if (versions.length === 0) return expectation
+  return {
+    ...expectation,
+    worldPackageIds: [...(expectation.worldPackageIds ?? []), ...versions],
+  }
+}
+
 /**
  * Verifies `unsigned` when `expectedSender` is set. Build `expectation` before
  * the gateway request, so a missing override fails without a round-trip.
  */
-function verifyIfExpected(
+async function verifyIfExpected(
   unsigned: UnsignedSponsoredTransaction,
   context: SponsoredTransactionApiContext,
   expectation: SponsoredTransactionExpectation | undefined,
-): UnsignedSponsoredTransaction {
+): Promise<UnsignedSponsoredTransaction> {
   if (context.expectedSender !== undefined && expectation !== undefined) {
     verifySponsoredTransactionBytes(unsigned.bcsDataB64Bytes, {
       sender: context.expectedSender,
-      expectation,
+      expectation: await withWorldUpgrades(
+        unsigned.bcsDataB64Bytes,
+        context,
+        expectation,
+      ),
     })
   }
   return unsigned

@@ -38,3 +38,4 @@ export {
   type WorldTypeKey,
 } from './mvr/worldTypeKeys'
 export * from './tenants'
+export * from './upgrades'

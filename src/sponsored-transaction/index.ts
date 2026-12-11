@@ -76,6 +76,15 @@
  * `objectRegistryId` and `entityKeyType`, as with `worldPackageIds`. Without
  * them, verification fails.
  *
+ * ### Following world upgrades
+ *
+ * A world contract upgrade gives each world package a new id. Pass a
+ * `suiGraphQLClient` (the same instance on every call) and verification also
+ * accepts any version, older or newer, of the packages the MVR cache pins for
+ * the token's tenant, asking the chain only when the bytes call a package it
+ * does not pin. Any other package is still refused, and a failed lookup
+ * refuses it too. A fresh redeploy still needs a new MVR cache.
+ *
  * ### Setting up a manifest
  *
  * The contract shares a new manifest inside the call that creates it, so

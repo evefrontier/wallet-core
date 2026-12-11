@@ -852,6 +852,272 @@ describe('executeSponsoredTransaction', () => {
       ).rejects.toMatchObject({ code: 'verification_failed' })
     })
 
+    describe('following world upgrades', () => {
+      const UPGRADED = `0x${'c'.repeat(64)}`
+      const OLDER = `0x${'d'.repeat(64)}`
+      const STRANGER = `0x${'e'.repeat(64)}`
+      const PINNED = getTenantWorldPackageIds(TenantId.TAUCETI)
+
+      /**
+       * A GraphQL client for a chain where the pinned packages, UPGRADED and
+       * OLDER are versions of one package whose latest is UPGRADED, and any
+       * other id is not a package. `offline` fails every request.
+       */
+      const graphQL = (offline: boolean | (() => boolean) = false) =>
+        ({
+          query: vi.fn(
+            async ({
+              variables,
+            }: {
+              variables: { keys: { address: string }[] }
+            }) => {
+              if (typeof offline === 'function' ? offline() : offline) {
+                throw new Error('offline')
+              }
+              const family = new Set([...PINNED, UPGRADED, OLDER])
+              return {
+                data: {
+                  multiGetPackages: variables.keys.map(({ address }) =>
+                    family.has(address)
+                      ? { packageAt: { address: UPGRADED } }
+                      : null,
+                  ),
+                },
+              }
+            },
+          ),
+        }) as unknown as NonNullable<
+          SponsoredTransactionApiContext['suiGraphQLClient']
+        >
+
+      it.each([
+        ['a newer', UPGRADED],
+        ['an older', OLDER],
+      ])(
+        'accepts calls into %s version of a pinned package',
+        async (_, pkg) => {
+          const bcsDataB64Bytes = await detachBytes(pkg, taucetiEntity('42'))
+
+          await expect(
+            prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
+              suiGraphQLClient: graphQL(),
+            }),
+          ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+        },
+      )
+
+      it('asks the chain only when the bytes call an unpinned package', async () => {
+        const bcsDataB64Bytes = await detachBytes(
+          TAUCETI_WORLD,
+          taucetiEntity('42'),
+        )
+        const suiGraphQLClient = graphQL()
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+        ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+      })
+
+      it('refuses a package that is not a version of a pinned one', async () => {
+        const bcsDataB64Bytes = await detachBytes(STRANGER, taucetiEntity('42'))
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
+            suiGraphQLClient: graphQL(),
+          }),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+      })
+
+      it('refuses an unpinned package when the lookup fails', async () => {
+        const bcsDataB64Bytes = await detachBytes(UPGRADED, taucetiEntity('42'))
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
+            suiGraphQLClient: graphQL(true),
+          }),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+      })
+
+      it('remembers accepted and refused packages', async () => {
+        const accepted = await detachBytes(UPGRADED, taucetiEntity('42'))
+        const refused = await detachBytes(STRANGER, taucetiEntity('42'))
+        const suiGraphQLClient = graphQL()
+
+        for (const bytes of [accepted, accepted, refused, refused]) {
+          await prepare(MANIFEST_DETACH_INPUT, bytes, {
+            suiGraphQLClient,
+          }).catch(() => undefined)
+        }
+
+        expect(suiGraphQLClient.query).toHaveBeenCalledTimes(2)
+      })
+
+      it('accepts a mix of pinned and upgraded calls with one lookup', async () => {
+        const bcsDataB64Bytes = await ownerRequestBytes(
+          TAUCETI_WORLD,
+          taucetiEntity('42'),
+          (tx, entity) =>
+            tx.moveCall({
+              target: `${UPGRADED}::access::detach_manifest`,
+              arguments: [entity],
+            }),
+        )
+        const suiGraphQLClient = graphQL()
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+        ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+        expect(suiGraphQLClient.query).toHaveBeenCalledOnce()
+      })
+
+      it('keeps context-supplied packages next to upgraded ones', async () => {
+        const bcsDataB64Bytes = await ownerRequestBytes(
+          WORLD,
+          taucetiEntity('42'),
+          (tx, entity) =>
+            tx.moveCall({
+              target: `${UPGRADED}::access::detach_manifest`,
+              arguments: [entity],
+            }),
+        )
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
+            worldPackageIds: [WORLD],
+            suiGraphQLClient: graphQL(),
+          }),
+        ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+      })
+
+      it('refuses undecodable bytes without asking the chain', async () => {
+        const suiGraphQLClient = graphQL()
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, 'AAEC', { suiGraphQLClient }),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+      })
+
+      it('refuses an upgraded call next to a stranger call', async () => {
+        const bcsDataB64Bytes = await ownerRequestBytes(
+          UPGRADED,
+          taucetiEntity('42'),
+          (tx, entity) =>
+            tx.moveCall({
+              target: `${STRANGER}::access::detach_manifest`,
+              arguments: [entity],
+            }),
+        )
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
+            suiGraphQLClient: graphQL(),
+          }),
+        ).rejects.toMatchObject({
+          code: 'verification_failed',
+          message: expect.stringMatching(/not a world package/),
+        })
+      })
+
+      it('still refuses the entity checks on an upgraded package', async () => {
+        const bcsDataB64Bytes = await detachBytes(UPGRADED, taucetiEntity('43'))
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, {
+            suiGraphQLClient: graphQL(),
+          }),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+      })
+
+      it('accepts a manifest creation on an upgraded package', async () => {
+        const bcsDataB64Bytes = await sponsored((tx) => {
+          const cap = tx.moveCall({
+            target: `${UPGRADED}::manifest::new`,
+            arguments: [tx.pure.string('Corp members')],
+          })
+          tx.transferObjects([cap], USER)
+        })
+
+        await expect(
+          prepare(MANIFEST_CREATE_INPUT, bcsDataB64Bytes, {
+            suiGraphQLClient: graphQL(),
+          }),
+        ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+      })
+
+      it('does not ask the chain about framework calls', async () => {
+        const bcsDataB64Bytes = await ownerRequestBytes(
+          TAUCETI_WORLD,
+          taucetiEntity('42'),
+          (tx, entity) => {
+            tx.moveCall({
+              target: '0x2::transfer::public_share_object',
+              arguments: [entity],
+            })
+            return tx.moveCall({
+              target: `${TAUCETI_WORLD}::access::detach_manifest`,
+              arguments: [entity],
+            })
+          },
+        )
+        const suiGraphQLClient = graphQL()
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+      })
+
+      it('asks again after a failed lookup', async () => {
+        const bcsDataB64Bytes = await detachBytes(UPGRADED, taucetiEntity('42'))
+        let offline = true
+        const suiGraphQLClient = graphQL(() => offline)
+
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+        offline = false
+        await expect(
+          prepare(MANIFEST_DETACH_INPUT, bcsDataB64Bytes, { suiGraphQLClient }),
+        ).resolves.toEqual({ bcsDataB64Bytes, preparationId: 'prep-1' })
+        expect(suiGraphQLClient.query).toHaveBeenCalledTimes(2)
+      })
+
+      it('does not look up packages for an unknown tenant', async () => {
+        const bcsDataB64Bytes = await detachBytes(
+          UPGRADED,
+          deriveEntityObjectId('nosuch', '42', OVERRIDE),
+        )
+        const suiGraphQLClient = graphQL()
+
+        await expect(
+          prepare(
+            MANIFEST_DETACH_INPUT,
+            bcsDataB64Bytes,
+            { ...OVERRIDE, worldPackageIds: [WORLD], suiGraphQLClient },
+            tokenWithPayload({ tenant: 'nosuch' }),
+          ),
+        ).rejects.toMatchObject({ code: 'verification_failed' })
+        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+      })
+
+      it('does not look up packages without expectedSender', async () => {
+        const suiGraphQLClient = graphQL()
+        const { context } = contextWithResponse(
+          jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
+          TAUCETI_TOKEN,
+        )
+
+        await fetchUnsignedSponsoredTransaction(MANIFEST_DETACH_INPUT, {
+          ...context,
+          suiGraphQLClient,
+        })
+
+        expect(suiGraphQLClient.query).not.toHaveBeenCalled()
+      })
+    })
+
     it('verifies a tenant the cache does not cover when the context supplies it', async () => {
       const entity = deriveEntityObjectId('stillness', '42', OVERRIDE)
       const bcsDataB64Bytes = await detachBytes(WORLD, entity)
