@@ -213,6 +213,51 @@ describe('resolveWorldPackageVersions', () => {
     ).resolves.toEqual([])
   })
 
+  it('keeps an expired acceptance when the lookup fails', async () => {
+    const { client } = fullnode()
+    let now = 0
+
+    await resolveWorldPackageVersions(client, TenantId.TAUCETI, [OLDER], {
+      now: () => now,
+    })
+    now = 3_600_000
+    await expect(
+      resolveWorldPackageVersions(
+        clientWith(vi.fn().mockRejectedValue(new Error('offline'))),
+        TenantId.TAUCETI,
+        [OLDER],
+        { now: () => now },
+      ),
+    ).resolves.toEqual([OLDER])
+  })
+
+  it('keeps an expired acceptance when the cap is hit', async () => {
+    const { client, listPackageVersions } = fullnode()
+    let now = 0
+    const options = { now: () => now }
+
+    await resolveWorldPackageVersions(
+      client,
+      TenantId.TAUCETI,
+      [OLDER],
+      options,
+    )
+    now = 3_600_000
+    listPackageVersions.mockClear()
+    const others = Array.from({ length: MAX_UNKNOWN_WORLD_PACKAGES }, (_, i) =>
+      id(i + 1),
+    )
+    await expect(
+      resolveWorldPackageVersions(
+        client,
+        TenantId.TAUCETI,
+        [OLDER, ...others],
+        options,
+      ),
+    ).resolves.toEqual([OLDER])
+    expect(listPackageVersions).not.toHaveBeenCalled()
+  })
+
   it('caches refusals for a minute', async () => {
     const { client, listPackageVersions } = fullnode()
     let now = 0
@@ -344,6 +389,37 @@ describe('resolveWorldPackageVersions', () => {
     await expect(
       resolveWorldPackageVersions(client, TenantId.TAUCETI, [OLDER]),
     ).resolves.toEqual([OLDER])
+  })
+
+  it('reports a timeout once, not the aborts it causes', async () => {
+    const listPackageVersions = vi.fn(
+      (_input: unknown, { abort }: { abort: AbortSignal }) =>
+        new Promise((_, reject) => {
+          abort.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          )
+        }),
+    )
+    const onError = vi.fn()
+    const many = Array.from({ length: MAX_UNKNOWN_WORLD_PACKAGES }, (_, i) =>
+      id(i + 1),
+    )
+
+    await resolveWorldPackageVersions(
+      clientWith(listPackageVersions),
+      TenantId.TAUCETI,
+      many,
+      { timeoutMs: 10, onError },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(listPackageVersions).toHaveBeenCalledTimes(
+      MAX_UNKNOWN_WORLD_PACKAGES,
+    )
+    expect(onError).toHaveBeenCalledOnce()
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'World package lookup timed out' }),
+    )
   })
 
   it('does not look up more than the cap of unknown packages', async () => {

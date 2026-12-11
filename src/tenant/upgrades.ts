@@ -30,8 +30,10 @@ const DEFAULT_TIMEOUT_MS = 5_000
 const REFUSAL_CACHE_MS = 60_000
 
 /**
- * How long an acceptance is reused. A package's lineage never changes, so
- * this only limits how long a wrong answer from a fullnode could last.
+ * How long an acceptance is reused before it is checked again. A package's
+ * lineage never changes, so this only limits how long a wrong answer from a
+ * fullnode could last. An expired acceptance still counts until a lookup
+ * says otherwise, so an outage or the cap does not refuse a known version.
  */
 const ACCEPTANCE_CACHE_MS = 60 * 60_000
 
@@ -92,6 +94,8 @@ async function sharesLineage(
     v.packageId ? [normalizeSuiAddress(v.packageId)] : [],
   )
   if (versions.some((id) => pinned.has(id))) return true
+  // Only the first page (up to 1,000 versions) is read. World packages are
+  // nowhere near that; an answer with more pages is not cached.
   if (versions.length === 0 || response.nextPageToken?.length) return undefined
   return false
 }
@@ -106,8 +110,9 @@ async function sharesLineage(
  *
  * Returns `[]` when the tenant has no pinned packages, when there are more
  * than {@link MAX_UNKNOWN_WORLD_PACKAGES} candidates to ask about, or when the
- * lookup fails or times out. Acceptances are cached for an hour, refusals for
- * a minute; a package the fullnode does not know yet is not cached.
+ * lookup fails or times out. Acceptances are re-checked after an hour (and
+ * kept if the re-check gets no answer), refusals kept for a minute; a package
+ * the fullnode does not know yet is not cached.
  * @category Utilities
  */
 export async function resolveWorldPackageVersions(
@@ -126,8 +131,7 @@ export async function resolveWorldPackageVersions(
   const toAsk = wanted.filter((id) => {
     const acceptedAt = cache.accepted.get(id)
     if (acceptedAt !== undefined) {
-      if (now() - acceptedAt < ACCEPTANCE_CACHE_MS) return false
-      cache.accepted.delete(id)
+      return now() - acceptedAt >= ACCEPTANCE_CACHE_MS
     }
     const refusedAt = cache.refused.get(id)
     if (refusedAt === undefined) return true
@@ -158,7 +162,8 @@ export async function resolveWorldPackageVersions(
           toAsk.map((id) =>
             sharesLineage(client, id, pinned, controller.signal).catch(
               (error: unknown) => {
-                options.onError?.(error)
+                // The timeout reports itself once; skip the aborts it causes.
+                if (!controller.signal.aborted) options.onError?.(error)
                 return undefined
               },
             ),
@@ -171,6 +176,7 @@ export async function resolveWorldPackageVersions(
           cache.accepted.set(id, now())
           cache.refused.delete(id)
         } else if (answers[i] === false) {
+          cache.accepted.delete(id)
           refuse(cache, id, now())
         }
       })
