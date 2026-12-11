@@ -1,10 +1,14 @@
+import { Transaction } from '@mysten/sui/transactions'
 import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils'
 import { decodeEveClaims } from '#src/jwt'
 import {
   deriveEntityObjectId,
   type EntityDerivation,
   getTenantEntityDerivation,
+  getTenantWorldPackageIds,
+  resolveWorldPackageVersions,
   TenantId,
+  type WorldPackageVersionsClient,
 } from '#src/tenant'
 import {
   isNonEmptyString,
@@ -15,6 +19,7 @@ import {
 import { SponsoredTransactionActions } from './actions'
 import {
   type EntityActionTarget,
+  FRAMEWORK_PACKAGES,
   type SponsoredTransactionExpectation,
   verifySponsoredTransactionBytes,
 } from './verify'
@@ -135,15 +140,31 @@ export interface SponsoredTransactionApiContext {
   /**
    * Extra world package ids entity actions may call, on top of those the MVR
    * cache knows for the token's tenant. Needed for tenants whose tier the
-   * cache does not cover yet (uat, ptu, live); without any known ids, entity
+   * cache does not cover yet (live today); without any known ids, entity
    * verification fails. Only used when `expectedSender` is set.
    */
   worldPackageIds?: readonly string[]
   /**
+   * Sui gRPC client (a `SuiGrpcClient`) used to follow world contract
+   * upgrades. When the prepared bytes call a package the MVR cache does not
+   * pin for the token's tenant, the fullnode is asked whether it is a version
+   * (older or newer) of a pinned package; if so it is allowed. Actions that
+   * call only pinned packages make no extra request. The lookup gives up
+   * after 5 seconds; if it fails, the unknown package is refused as before.
+   * A fresh redeploy (new packages, registry and derived ids) still needs a
+   * new MVR cache. Only used when `expectedSender` is set.
+   */
+  suiGrpcClient?: WorldPackageVersionsClient
+  /**
+   * Called when a world package lookup fails or times out, so a refusal that
+   * follows an outage can be told apart from a refused package.
+   */
+  onWorldPackageLookupError?: (error: unknown) => void
+  /**
    * The world `ObjectRegistry` shared object, which entity and character
    * object ids are derived from. Overrides the generated value for the
    * token's tenant; needed, with `entityKeyType`, for tenants whose tier the
-   * cache does not cover yet (uat, ptu, live). Without one, entity
+   * cache does not cover yet (live today). Without one, entity
    * verification fails. Only used when `expectedSender` is set.
    */
   objectRegistryId?: string
@@ -265,19 +286,77 @@ function inputExpectation(
   }
 }
 
+/** The packages `bcsDataB64Bytes` calls; `[]` if it does not decode. */
+function calledPackages(bcsDataB64Bytes: string): string[] {
+  try {
+    return Transaction.from(bcsDataB64Bytes)
+      .getData()
+      .commands.flatMap((command) =>
+        command.MoveCall ? [normalizeSuiAddress(command.MoveCall.package)] : [],
+      )
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Adds upgrades of the tenant's world packages to `expectation`, asking the
+ * chain only when the bytes call a package that is not already allowed.
+ */
+async function withWorldUpgrades(
+  bcsDataB64Bytes: string,
+  context: SponsoredTransactionApiContext,
+  expectation: SponsoredTransactionExpectation,
+): Promise<SponsoredTransactionExpectation> {
+  if (
+    expectation.kind === 'address-alias' ||
+    expectation.tenantId === undefined ||
+    context.suiGrpcClient === undefined
+  ) {
+    return expectation
+  }
+  const known = new Set(
+    [
+      ...getTenantWorldPackageIds(expectation.tenantId),
+      ...(expectation.worldPackageIds ?? []),
+    ].map((id) => normalizeSuiAddress(id)),
+  )
+  const unknown = calledPackages(bcsDataB64Bytes).filter(
+    (pkg) => !known.has(pkg) && !FRAMEWORK_PACKAGES.has(pkg),
+  )
+  if (unknown.length === 0) return expectation
+  const versions = await resolveWorldPackageVersions(
+    context.suiGrpcClient,
+    expectation.tenantId,
+    unknown,
+    context.onWorldPackageLookupError
+      ? { onError: context.onWorldPackageLookupError }
+      : {},
+  )
+  if (versions.length === 0) return expectation
+  return {
+    ...expectation,
+    worldPackageIds: [...(expectation.worldPackageIds ?? []), ...versions],
+  }
+}
+
 /**
  * Verifies `unsigned` when `expectedSender` is set. Build `expectation` before
  * the gateway request, so a missing override fails without a round-trip.
  */
-function verifyIfExpected(
+async function verifyIfExpected(
   unsigned: UnsignedSponsoredTransaction,
   context: SponsoredTransactionApiContext,
   expectation: SponsoredTransactionExpectation | undefined,
-): UnsignedSponsoredTransaction {
+): Promise<UnsignedSponsoredTransaction> {
   if (context.expectedSender !== undefined && expectation !== undefined) {
     verifySponsoredTransactionBytes(unsigned.bcsDataB64Bytes, {
       sender: context.expectedSender,
-      expectation,
+      expectation: await withWorldUpgrades(
+        unsigned.bcsDataB64Bytes,
+        context,
+        expectation,
+      ),
     })
   }
   return unsigned
