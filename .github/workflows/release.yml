@@ -137,3 +137,85 @@ jobs:
         env:
           DIST_TAG: ${{ needs.build.outputs.dist-tag }}
         run: npm publish ./package/*.tgz --registry https://registry.npmjs.org --access public --tag "$DIST_TAG"
+
+  # TEMPORARY: evidence that a Node version read from .nvmrc in one job reaches
+  # setup-node in another job intact, before publish relies on it. Runs only on
+  # a manual run (which, like build, never publishes). node-version-probe
+  # mirrors the start of build; node-version-check mirrors publish, without
+  # the npm environment or OIDC. Remove both jobs once a run has passed.
+  node-version-probe:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      node-version: ${{ steps.node.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      # The step that will move into build: the installed version without the
+      # leading "v", the same form as a hardcoded node-version input.
+      - name: Record Node.js version
+        id: node
+        run: echo "version=$(node -p process.versions.node)" >> "$GITHUB_OUTPUT"
+
+  node-version-check:
+    needs: node-version-probe
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the version arrived
+        env:
+          EXPECTED: '26.15.0'
+          RECEIVED: ${{ needs.node-version-probe.outputs.node-version }}
+        run: |
+          echo "expected: '${EXPECTED}'  received: '${RECEIVED}'"
+          if ! printf '%s' "$RECEIVED" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::Received '${RECEIVED}', expected a plain x.y.z version."
+            exit 1
+          fi
+          if [ "$RECEIVED" != "$EXPECTED" ]; then
+            echo "::error::Received ${RECEIVED}, expected ${EXPECTED}."
+            exit 1
+          fi
+
+      - name: Use Node.js
+        id: setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ needs.node-version-probe.outputs.node-version }}
+
+      # The check that will move into publish, before npm publish.
+      - name: Verify Node.js version
+        env:
+          EXPECTED_NODE_VERSION: ${{ needs.node-version-probe.outputs.node-version }}
+        run: |
+          INSTALLED="$(node -p process.versions.node)"
+          if [ -z "$EXPECTED_NODE_VERSION" ] || [ "$INSTALLED" != "$EXPECTED_NODE_VERSION" ]; then
+            echo "::error::Node.js ${INSTALLED} is installed, but build used '${EXPECTED_NODE_VERSION}'."
+            exit 1
+          fi
+          echo "Node.js ${INSTALLED}, npm $(npm --version)"
+
+      - name: Check installed Node.js against the hardcoded version
+        env:
+          EXPECTED: '26.15.0'
+          SETUP_NODE_OUTPUT: ${{ steps.setup-node.outputs.node-version }}
+        run: |
+          INSTALLED="$(node -p process.versions.node)"
+          echo "node: ${INSTALLED}  setup-node output: ${SETUP_NODE_OUTPUT}  which: $(command -v node)"
+          if [ "$INSTALLED" != "$EXPECTED" ] || [ "$SETUP_NODE_OUTPUT" != "v${EXPECTED}" ]; then
+            echo "::error::Installed ${INSTALLED} (setup-node reported ${SETUP_NODE_OUTPUT}), expected ${EXPECTED}."
+            exit 1
+          fi
