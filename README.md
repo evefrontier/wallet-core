@@ -9,7 +9,7 @@ Early version. APIs may evolve as wallet and zkLogin based signing requirements 
 ## Requirements
 
 - Node.js 22 or newer to use the package (`engines` in `package.json`); Node.js
-  26.13.1 to develop it (see `.nvmrc`)
+  26.15.0 to develop it (see `.nvmrc`)
 - bun 1.4.4 (project package manager)
 
 This package publishes ESM-only entrypoints and TypeScript declarations from `dist`.
