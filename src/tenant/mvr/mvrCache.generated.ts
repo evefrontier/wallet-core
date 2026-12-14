@@ -26,7 +26,7 @@ const testnetResolution = {
     '@evefrontier/currency':
       '0xc663658ff707985246bc7b5c605a458ec2caea28bfc35c253eb526dcf961643e',
     '@evefrontier/world-character-dev':
-      '0x7da76dfbe1b29a9a5faffaaaf82bd2a8f08279bafe3548cbcca84e9b5100bbf8',
+      '0x5ecdf9ead758740867b8ce169a640a22bee45eb1a42840b0a5d2417968da099c',
     '@evefrontier/world-character-ptu':
       '0x181191ce2a8c3a004acce3bef5fde5d2b81427d0bead57c802cf91ee89581a0b',
     '@evefrontier/world-character-test':
@@ -34,7 +34,7 @@ const testnetResolution = {
     '@evefrontier/world-character-uat':
       '0x96cfb83e83b55b58a063a50d7a020f73cd40f674051ab5a8058b1aea537fb68f',
     '@evefrontier/world-core-dev':
-      '0xe0c6d46f896a6142f317da5d5eda933241673e3d36d9df0207111554bed1cbaf',
+      '0xa873d34aefd8c525d9ffaa5fa33db3c24e02c73af08a92201907d76a96d87e0a',
     '@evefrontier/world-core-ptu':
       '0x1bb624df01335e1018222904685fed042ebb71c1851584f631ff8f570997760e',
     '@evefrontier/world-core-test':
@@ -42,7 +42,7 @@ const testnetResolution = {
     '@evefrontier/world-core-uat':
       '0x600b4d02b37238f9e688ce562259fda7544401e853fdb40814cc784190c5934c',
     '@evefrontier/world-creation-dev':
-      '0x3639bcbf1cf71dc06ff2881a2f39170cf2231534ea64c5e9b22290482c218b2d',
+      '0x7c59c495bc89003e57dad25a1b6e511b17c83338c421c206aae5fd3091c9339b',
     '@evefrontier/world-creation-ptu':
       '0x7d0bfdb959ea48d4526381588a270acb6fc4da9f41eed8a34ac2e37d0b277b2c',
     '@evefrontier/world-creation-test':
@@ -50,7 +50,7 @@ const testnetResolution = {
     '@evefrontier/world-creation-uat':
       '0x5a130a083b17ca9648d0df59f1b6dec20aea78221ff823593aa5ef91cfbb0b04',
     '@evefrontier/world-generic-module-dev':
-      '0x953320146dcdfc4322eb5c9e802e90c40873eb50e310a95dfafe1bbb640d9ac8',
+      '0xb6c17db018077d55a12d67f7a38009fb29fd3a354cff42b24c668735e9703c29',
     '@evefrontier/world-generic-module-ptu':
       '0x03b264ec8a1892b380a588e06ade8f1423e5a6f312ed307148751a5fb28f7464',
     '@evefrontier/world-generic-module-test':
@@ -58,7 +58,7 @@ const testnetResolution = {
     '@evefrontier/world-generic-module-uat':
       '0x17b62b46dfb266b7ffba1e783a91550b6526746377afa3721e6a7fb9eca18201',
     '@evefrontier/world-inventory-dev':
-      '0x87aabeb49daa51b22e142202a2ce9e60c862fbd4a44a311feb1ba2b03479d9ef',
+      '0xf8d7aa107623d1154d790ad6423c257331b308ccdd8bbd6f85e3e37e14904945',
     '@evefrontier/world-inventory-ptu':
       '0xc686a190b3ff539ee365c6c69e2ae0ad2d5753bbe959eccf683a5740e981d39c',
     '@evefrontier/world-inventory-test':
@@ -66,7 +66,7 @@ const testnetResolution = {
     '@evefrontier/world-inventory-uat':
       '0xe31cf3788af8a7a6bce73028bffed4a27f6160c41b274a5abc6efd19913b50ba',
     '@evefrontier/world-killmail-dev':
-      '0x4ec242389cd0719d65b04350140d816fa0bf14e5bdf124fcbe76d00fe555d339',
+      '0xcd67e3e7a9170978c946077e59e5a76d4ea225366ba3671cb29d53df2a91b98f',
     '@evefrontier/world-killmail-ptu':
       '0xb73210da8aeeb9af73fa0e356c53014d797e287c76a0f126301e8adf4410694a',
     '@evefrontier/world-killmail-test':
@@ -74,7 +74,7 @@ const testnetResolution = {
     '@evefrontier/world-killmail-uat':
       '0x5b8ec40c5b43ecaeb031e911bc4a3493f655112f48a9c51bd20d35872f493f79',
     '@evefrontier/world-metadata-dev':
-      '0x37ab0a7dc5d427d26f1af50bab308514886d9b704f6cd296fb9c3bd541b208a6',
+      '0x009d58b20f4294004f17243c938266eb449ce356c327339496f02cd3bcb00342',
     '@evefrontier/world-metadata-ptu':
       '0x169720e92e3f0e240241008d71dc93816365ade81497ae180335a53ed49f9381',
     '@evefrontier/world-metadata-test':
@@ -82,7 +82,7 @@ const testnetResolution = {
     '@evefrontier/world-metadata-uat':
       '0x2a6006e9302256b4b7776d76c8d8f834086f2183b076d140c1497c93b9103767',
     '@evefrontier/world-power-dev':
-      '0x705d59dcbb69658626de82df54bf13a124c77b72d296c65ef6eafb171333e04d',
+      '0xc1339a96894a25838bbb1b7e2d49da2c47d865126a0425326289672bae0e7bb8',
     '@evefrontier/world-power-ptu':
       '0x8ac9118e07d21b396ea4babad219285bc4c733ef3634620dc9fbf39f0a43e8c1',
     '@evefrontier/world-power-test':
