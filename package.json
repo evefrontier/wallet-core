@@ -87,8 +87,6 @@
     "husky": "^9.1.7",
     "playwright": "^1.63.0",
     "tsdown": "^0.23.7",
-    "typedoc": "^0.28.20",
-    "typedoc-plugin-markdown": "^4.13.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
   },
@@ -97,9 +95,10 @@
     "build": "tsdown",
     "build:watch": "tsdown --watch",
     "gen:mvr": "bun run scripts/gen-mvr-seed.ts && mvr-static --directory src/tenant/mvr --include worldTypeKeys.ts --output src/tenant/mvr/mvrCache.generated.ts --force && bun run scripts/sort-mvr-cache.ts && bun run scripts/gen-object-registry.ts && biome format --write src/tenant/mvr/mvrCache.generated.ts src/tenant/mvr/objectRegistry.generated.ts",
-    "docs": "typedoc",
-    "docs:md": "typedoc --plugin typedoc-plugin-markdown --out docs/markdown",
-    "docs:serve": "typedoc && bunx serve docs/api",
+    "docs": "bun run docs:install && tools/typedoc/node_modules/.bin/typedoc",
+    "docs:install": "bun install --cwd tools/typedoc --frozen-lockfile --ignore-scripts",
+    "docs:md": "bun run docs:install && tools/typedoc/node_modules/.bin/typedoc --plugin typedoc-plugin-markdown --out docs/markdown",
+    "docs:serve": "bun run docs && bunx serve docs/api",
     "pack": "bun run build && bun pm pack",
     "lint": "biome check",
     "lint:fix": "biome check --write",
@@ -151,13 +150,9 @@
     "brace-expansion": "^5.0.11",
     "glob": "^14.0.2",
     "minimatch": "^11.0.1",
-    "picomatch": "^4.0.7",
-    "typedoc": {
-      "typescript": "npm:@typescript/typescript6@^6.0.2"
-    }
+    "picomatch": "^4.0.7"
   },
   "patchedDependencies": {
-    "@mysten/mvr-static@0.4.40": "patches/@mysten%2Fmvr-static@0.4.40.patch",
-    "typedoc@0.28.20": "patches/typedoc@0.28.20.patch"
+    "@mysten/mvr-static@0.4.40": "patches/@mysten%2Fmvr-static@0.4.40.patch"
   }
 }

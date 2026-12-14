@@ -7,4 +7,5 @@ cd "$ROOT"
 . "$ROOT/scripts/husky-env.sh"
 
 bun audit
+bun audit --cwd tools/typedoc
 bun run test
