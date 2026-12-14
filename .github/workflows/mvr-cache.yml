@@ -6,10 +6,16 @@ name: MVR cache
 # package pins old package ids, type origins and ObjectRegistry ids.
 #
 # - pull_request (cache inputs only): `check` regenerates and fails on drift.
-# - repository_dispatch `world-deployed` (sent by world-contracts' deploy
-#   workflow), daily schedule, or manual run: `refresh` regenerates, verifies
-#   against the chain, and opens or updates one PR from the
+# - world-contracts' deploy workflow (workflow_dispatch, or repository_dispatch
+#   `world-deployed`), daily schedule, or manual run: `refresh` regenerates,
+#   verifies against the chain, and opens or updates one PR from the
 #   chore/mvr-cache-refresh branch. No diff, no PR.
+#
+# A world deploy names itself with the env, mode and image_tag inputs
+# (workflow_dispatch) or client_payload fields (repository_dispatch). The
+# public MVR registry can index the new package minutes after the deploy, so
+# such a run retries until it sees drift, for about 15 minutes, and never
+# closes an open refresh PR.
 #
 # `refresh` builds with a read-only token and hands the regenerated files to
 # `publish`, which runs only git and gh with a write GITHUB_TOKEN. A PR opened
@@ -22,6 +28,19 @@ on:
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
+    inputs:
+      env:
+        description: 'World deploy that started this run: tier (dev, test, uat, ptu, live). Leave the three empty for a plain refresh.'
+        required: false
+        type: string
+      mode:
+        description: 'World deploy mode (deploy or upgrade)'
+        required: false
+        type: string
+      image_tag:
+        description: 'World-contracts image tag that was deployed'
+        required: false
+        type: string
   repository_dispatch:
     types: [world-deployed]
   pull_request:
@@ -36,9 +55,12 @@ on:
 
 permissions: {}
 
-# One refresh at a time, so two deploys in a row update the PR in order.
+# A group holds one running and one pending run, and a newly queued run
+# cancels the pending one. A world-deploy `refresh` can retry for about 15
+# minutes, so each refresh runs in its own group and never waits behind
+# another (it only reads). The short `publish` job is what runs one at a time.
 concurrency:
-  group: mvr-cache-${{ github.event_name == 'pull_request' && github.ref || 'refresh' }}
+  group: mvr-cache-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -102,24 +124,28 @@ jobs:
       base: ${{ steps.base.outputs.name }}
       base-sha: ${{ steps.drift.outputs.base-sha }}
       trigger: ${{ steps.trigger.outputs.description }}
+      world-deploy: ${{ steps.trigger.outputs.world-deploy }}
     steps:
-      # client_payload comes from another repo's workflow: validate it before
-      # it reaches a PR body, and pass it only through env.
+      # The inputs and client_payload come from another repo's workflow:
+      # validate them before they reach a PR body, and pass them only through
+      # env. Only one of the two is ever set.
       - name: Describe the trigger
         id: trigger
         env:
           EVENT_NAME: ${{ github.event_name }}
-          WORLD_ENV: ${{ github.event.client_payload.env }}
-          WORLD_MODE: ${{ github.event.client_payload.mode }}
-          WORLD_IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
+          WORLD_ENV: ${{ github.event.client_payload.env || inputs.env }}
+          WORLD_MODE: ${{ github.event.client_payload.mode || inputs.mode }}
+          WORLD_IMAGE_TAG: ${{ github.event.client_payload.image_tag || inputs.image_tag }}
         run: |
-          if [[ "$EVENT_NAME" == "repository_dispatch" ]]; then
-            [[ "$WORLD_ENV" =~ ^(dev|test|uat|ptu|live)$ ]] || { echo "::error::bad client_payload.env" >&2; exit 1; }
-            [[ "$WORLD_MODE" =~ ^(deploy|upgrade)$ ]] || { echo "::error::bad client_payload.mode" >&2; exit 1; }
-            [[ "$WORLD_IMAGE_TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::bad client_payload.image_tag" >&2; exit 1; }
-            echo "description=world-contracts \`$WORLD_IMAGE_TAG\` deployed to \`$WORLD_ENV\` (mode: $WORLD_MODE)" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT_NAME" == "repository_dispatch" || -n "$WORLD_ENV$WORLD_MODE$WORLD_IMAGE_TAG" ]]; then
+            [[ "$WORLD_ENV" =~ ^(dev|test|uat|ptu|live)$ ]] || { echo "::error::bad env" >&2; exit 1; }
+            [[ "$WORLD_MODE" =~ ^(deploy|upgrade)$ ]] || { echo "::error::bad mode" >&2; exit 1; }
+            [[ "$WORLD_IMAGE_TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::bad image_tag" >&2; exit 1; }
+            echo "description=world-contracts \`$WORLD_IMAGE_TAG\` deployed to \`$WORLD_ENV\` (mode: $WORLD_MODE, via \`$EVENT_NAME\`)" >> "$GITHUB_OUTPUT"
+            echo "world-deploy=true" >> "$GITHUB_OUTPUT"
           else
             echo "description=\`$EVENT_NAME\` run" >> "$GITHUB_OUTPUT"
+            echo "world-deploy=false" >> "$GITHUB_OUTPUT"
           fi
 
       # The schedule payload has no `repository`, so github.event.repository
@@ -151,29 +177,52 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile --ignore-scripts
 
-      - name: Regenerate the MVR cache
-        run: bun run gen:mvr
-
-      - name: Format the regenerated cache
-        run: bunx biome format --write src/tenant/mvr/mvrCache.generated.ts src/tenant/mvr/objectRegistry.generated.ts
-
-      # Never open a PR for a cache that does not match the chain.
-      - name: Verify cached type origins against the chain
-        run: bun run scripts/verify-mvr-cache.ts
-
-      - name: Detect drift
+      # Regenerate, then verify against the chain: never open a PR for a cache
+      # that does not match it. After a world deploy, MVR may not have indexed
+      # the new package yet (no drift, or a half-indexed cache that fails
+      # verification), so retry with backoff, about 15 minutes in all, before
+      # concluding there is no drift. Other runs try once.
+      - name: Regenerate, verify and detect drift
         id: drift
+        env:
+          WORLD_DEPLOY: ${{ steps.trigger.outputs.world-deploy }}
         run: |
           files=(src/tenant/mvr/mvrCache.generated.ts src/tenant/mvr/objectRegistry.generated.ts)
+          delays=()
+          [[ "$WORLD_DEPLOY" == "true" ]] && delays=(30 60 120 240 300)
           # `publish` commits on exactly the commit this job built from.
           echo "base-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if git diff --quiet -- "${files[@]}"; then
+          for attempt in $(seq 0 "${#delays[@]}"); do
+            if (( attempt > 0 )); then
+              delay="${delays[attempt - 1]}"
+              echo "Attempt $((attempt + 1)) in ${delay}s."
+              sleep "$delay"
+              git checkout -- "${files[@]}"
+            fi
+            last=$(( attempt == ${#delays[@]} ))
+            # mvr-static and gen-object-registry.ts can fail while MVR is
+            # half-way through indexing a deploy.
+            if ! bun run gen:mvr; then
+              (( last )) && exit 1
+              echo "::warning::gen:mvr failed; MVR may still be indexing."
+              continue
+            fi
+            # The generator's output style differs from the repo's formatter.
+            bunx biome format --write "${files[@]}"
+            if ! bun run scripts/verify-mvr-cache.ts; then
+              (( last )) && exit 1
+              echo "::warning::The regenerated cache does not match the chain yet."
+              continue
+            fi
+            if ! git diff --quiet -- "${files[@]}"; then
+              git diff --stat -- "${files[@]}"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "The committed cache matches MVR and the chain."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            git diff --stat -- "${files[@]}"
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          done
+          (( ${#delays[@]} )) && echo "::warning::No drift after a world deploy. MVR may still be indexing it; the daily run will pick it up."
+          echo "changed=false" >> "$GITHUB_OUTPUT"
 
       - name: Hand the regenerated cache to publish
         if: steps.drift.outputs.changed == 'true'
@@ -190,6 +239,10 @@ jobs:
   publish:
     needs: refresh
     runs-on: ubuntu-latest
+    # One publish at a time, so refreshes update the PR in the order they finish.
+    concurrency:
+      group: mvr-cache-publish
+      cancel-in-progress: false
     permissions:
       contents: write # push chore/mvr-cache-refresh
       pull-requests: write # open, update or close its PR
@@ -201,9 +254,12 @@ jobs:
     steps:
       # The default branch already matches MVR and the chain (e.g. after a
       # manual regeneration landed), so an open refresh PR would only pin an
-      # older snapshot.
+      # older snapshot. Not after a world deploy: there, no drift can mean MVR
+      # has not indexed the deploy yet. A refresh PR that a world-deploy run
+      # finds really stale stays open until the next daily or manual run
+      # closes it; don't merge it in the meantime.
       - name: Close a stale PR
-        if: needs.refresh.outputs.changed == 'false'
+        if: needs.refresh.outputs.changed == 'false' && needs.refresh.outputs.world-deploy != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
