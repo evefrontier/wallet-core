@@ -14,6 +14,7 @@ import {
   WORLD_TYPE_KEYS,
   worldMvrName,
 } from '#src/tenant'
+import { uncacheLiveWorld } from '#tests/test-utils/mvr-cache'
 
 // Type-origin package ids registered under the `@evefrontier/world-*-dev` MVR
 // names (testnet), i.e. what the embedded cache resolves to.
@@ -33,7 +34,7 @@ const EVE_UAT =
   '0x5a575ae8d55c0ee9a4486a5a7d227e682679ef3e34fe19ff3cac6bd17a04ccd6'
 const EVE_PTU =
   '0xf298ea7a927237f0cd045ff5926ecdde59bb469b69fa42e70dd47eb0f5feb21a'
-const EVE = '0xc663658ff707985246bc7b5c605a458ec2caea28bfc35c253eb526dcf961643e'
+const EVE = '0x6650288590f434ffcd4d12b00486980cfd686d70da31c72e115847b199dea363'
 
 describe('tenant', () => {
   it('should use Stillness as the default tenant', () => {
@@ -143,6 +144,7 @@ describe('tenant', () => {
     })
 
     it('is empty for a tenant whose tier is not cached', () => {
+      uncacheLiveWorld()
       expect(getTenantWorldPackageIds(TenantId.STILLNESS)).toEqual([])
     })
   })
@@ -154,7 +156,8 @@ describe('tenant', () => {
       ).toMatch(/^0x[0-9a-f]+::/)
     })
 
-    it('throws for tiers not yet in the MVR cache', () => {
+    it('throws for a tier not in the MVR cache', () => {
+      uncacheLiveWorld()
       expect(() => getTenantWorldPackageId(TenantId.STILLNESS, 'core')).toThrow(
         /@evefrontier\/world-core::object_registry::ObjectRegistry/,
       )

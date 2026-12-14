@@ -8,7 +8,7 @@ const eveCoinTypePattern = /^0x[0-9a-f]{64}::EVE::EVE$/
 // of `EVE::EVE`, testnet). STILLNESS uses `@evefrontier/currency`; LIMINALITY
 // and PENUMBRA share `@evefrontier/currency-ptu`.
 const expectedStillnessEveCoinType =
-  '0xc663658ff707985246bc7b5c605a458ec2caea28bfc35c253eb526dcf961643e::EVE::EVE'
+  '0x6650288590f434ffcd4d12b00486980cfd686d70da31c72e115847b199dea363::EVE::EVE'
 
 const expectedPtuEveCoinType =
   '0xf298ea7a927237f0cd045ff5926ecdde59bb469b69fa42e70dd47eb0f5feb21a::EVE::EVE'

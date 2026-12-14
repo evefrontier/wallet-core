@@ -213,11 +213,9 @@ export const TENANT_CONFIG: Record<TenantId, TenantConfig> = Object.fromEntries(
  * tenant, e.g. `0x…::identity::Identity`. Throws if the tenant's tier is not in
  * the MVR cache.
  *
- * The embedded cache covers the `dev`, `test`, `uat` and `ptu` tiers, so the
- * `test`-tier tenants (tauceti, tiaki, tetra, tesseract, taurus, tunguska),
- * the `uat`-tier tenants (utopia, umbra) and the `ptu`-tier tenants
- * (liminality, penumbra) resolve. `live` world packages are not on MVR yet,
- * so stillness throws until they are and the cache is regenerated
+ * The embedded cache covers every world tier (`dev`, `test`, `uat`, `ptu`
+ * and `live`), so every tenant resolves. A tier added later throws until its
+ * world packages are on MVR and the cache is regenerated
  * (`bun run gen:mvr`). Lookups fail closed: callers get an error, never a wrong
  * type. Cached entries are checked against the chain's type-origin tables by
  * `scripts/verify-mvr-cache.ts`.

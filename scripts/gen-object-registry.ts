@@ -70,11 +70,12 @@ function registryMvrType(tier: string): string {
 }
 
 /**
- * Tiers whose world is not yet in the MVR cache, so have no registry to find.
- * Any other tier with no cached `ObjectRegistry` type is a problem: a partial
- * cache or a renamed type would otherwise drop it from the output silently.
+ * Tiers whose world is not yet in the MVR cache, so have no registry to find
+ * (none today). Any other tier with no cached `ObjectRegistry` type is a
+ * problem: a partial cache or a renamed type would otherwise drop it from the
+ * output silently.
  */
-const UNCOVERED_TIERS: ReadonlySet<string> = new Set(['live'])
+const UNCOVERED_TIERS: ReadonlySet<string> = new Set<string>()
 
 const problems: string[] = []
 const ids: [string, string][] = []
