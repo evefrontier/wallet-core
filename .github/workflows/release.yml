@@ -27,6 +27,7 @@ jobs:
       contents: read
     outputs:
       dist-tag: ${{ steps.channel.outputs.dist-tag }}
+      node-version: ${{ steps.node.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +43,14 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
+
+      # publish has no checkout, so it can't read .nvmrc; it installs this
+      # version instead. Recorded before any dependency code runs, without the
+      # leading "v" that setup-node's own output has. The handoff was tested in
+      # https://github.com/evefrontier/wallet-core/actions/runs/49002640779
+      - name: Record Node.js version
+        id: node
+        run: echo "version=$(node -p process.versions.node)" >> "$GITHUB_OUTPUT"
 
       # Fails on a version outside the documented formats, a release whose tag
       # doesn't match package.json, or whose prerelease checkbox disagrees with
@@ -130,7 +139,19 @@ jobs:
       - name: Use Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26
+          node-version: ${{ needs.build.outputs.node-version }}
+
+      # Don't publish with a different Node (and so npm) than build used.
+      - name: Verify Node.js version
+        env:
+          EXPECTED_NODE_VERSION: ${{ needs.build.outputs.node-version }}
+        run: |
+          INSTALLED="$(node -p process.versions.node)"
+          if [ -z "$EXPECTED_NODE_VERSION" ] || [ "$INSTALLED" != "$EXPECTED_NODE_VERSION" ]; then
+            echo "::error::Node.js ${INSTALLED} is installed, but build used '${EXPECTED_NODE_VERSION}'."
+            exit 1
+          fi
+          echo "Node.js ${INSTALLED}, npm $(npm --version)"
 
       # Trusted publishing needs npm 11.5.1 or later, which Node 26 bundles.
       - name: Publish
