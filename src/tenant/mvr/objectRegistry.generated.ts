@@ -11,4 +11,5 @@ export const OBJECT_REGISTRY_IDS: Partial<Record<WorldScanTier, string>> = {
   test: '0x1268311e720c8b611cf54af07f2c68219d3d932ec101b4e522cf02ab835b32c1',
   uat: '0x7d7898757e32ece0cea4f051a4368331c82707b1da0b50c63736f58c7d9482e0',
   ptu: '0x3be4fdbcf700014dcae28219a17f311fa3d1ca20a414ca55a792dfa16f3200a6',
+  live: '0x38c29224449f6ddac6ea6c0d0680ebb318c4c373daeb25d6847e9c366f0e2ac8',
 }

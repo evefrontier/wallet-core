@@ -18,6 +18,7 @@ import {
   getTenantWorldPackageIds,
   TenantId,
 } from '#src/tenant'
+import { uncacheLiveWorld } from '#tests/test-utils/mvr-cache'
 import { tokenWithPayload } from '../jwt/test-tokens'
 
 const INPUT: SponsoredTransactionInput = {
@@ -1172,6 +1173,7 @@ describe('executeSponsoredTransaction', () => {
     })
 
     it('fails closed for a tenant with no known ObjectRegistry and none supplied', async () => {
+      uncacheLiveWorld()
       const bcsDataB64Bytes = await detachBytes(WORLD, taucetiEntity('42'))
 
       await expect(
@@ -1188,6 +1190,7 @@ describe('executeSponsoredTransaction', () => {
     })
 
     it('fails before calling the gateway when no ObjectRegistry is known', async () => {
+      uncacheLiveWorld()
       const { context, fetchMock } = contextWithResponse(
         jsonResponse({ bcsDataB64Bytes: 'AAEC', preparationId: 'prep-1' }),
         TOKEN,
@@ -1207,6 +1210,7 @@ describe('executeSponsoredTransaction', () => {
     })
 
     it('fails closed for a tenant with no cached world ids and none supplied', async () => {
+      uncacheLiveWorld()
       const entity = deriveEntityObjectId('stillness', '42', OVERRIDE)
       const bcsDataB64Bytes = await detachBytes(WORLD, entity)
 

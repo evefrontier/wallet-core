@@ -6,6 +6,7 @@ import {
   TenantId,
 } from '#src/tenant'
 import { OBJECT_REGISTRY_IDS } from '#src/tenant/mvr/objectRegistry.generated'
+import { uncacheLiveWorld } from '#tests/test-utils/mvr-cache'
 
 describe('deriveEntityObjectId', () => {
   it('derives the id of an entity on chain', () => {
@@ -86,7 +87,8 @@ describe('getTenantEntityDerivation', () => {
     },
   )
 
-  it('is undefined for stillness, whose tier the cache does not cover', () => {
+  it('is undefined for a tenant whose tier the cache does not cover', () => {
+    uncacheLiveWorld()
     expect(getTenantEntityDerivation(TenantId.STILLNESS)).toBeUndefined()
   })
 })

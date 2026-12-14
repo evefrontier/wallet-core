@@ -10,6 +10,7 @@ import {
   verifySponsoredTransactionBytes,
 } from '#src/sponsored-transaction'
 import { getTenantWorldPackageIds, TenantId } from '#src/tenant'
+import { uncacheLiveWorld } from '#tests/test-utils/mvr-cache'
 
 const USER = `0x${'a'.repeat(64)}`
 const SPONSOR = `0x${'5'.repeat(64)}`
@@ -351,6 +352,7 @@ describe('verifySponsoredTransactionBytes', () => {
     })
 
     it('fails closed when no world package ids are known', async () => {
+      uncacheLiveWorld()
       const bytes = await sponsoredBytes(entityCall)
 
       expectVerificationFailure(
@@ -462,6 +464,7 @@ describe('verifySponsoredTransactionBytes', () => {
     })
 
     it('fails closed when no world package ids are known', async () => {
+      uncacheLiveWorld()
       const bytes = await sponsoredBytes(createManifest())
 
       expectVerificationFailure(

@@ -140,7 +140,7 @@ export interface SponsoredTransactionApiContext {
   /**
    * Extra world package ids entity actions may call, on top of those the MVR
    * cache knows for the token's tenant. Needed for tenants whose tier the
-   * cache does not cover yet (live today); without any known ids, entity
+   * cache does not cover (none today); without any known ids, entity
    * verification fails. Only used when `expectedSender` is set.
    */
   worldPackageIds?: readonly string[]
@@ -164,7 +164,7 @@ export interface SponsoredTransactionApiContext {
    * The world `ObjectRegistry` shared object, which entity and character
    * object ids are derived from. Overrides the generated value for the
    * token's tenant; needed, with `entityKeyType`, for tenants whose tier the
-   * cache does not cover yet (live today). Without one, entity
+   * cache does not cover (none today). Without one, entity
    * verification fails. Only used when `expectedSender` is set.
    */
   objectRegistryId?: string
