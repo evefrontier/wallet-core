@@ -55,9 +55,12 @@ on:
 
 permissions: {}
 
-# One refresh at a time, so two deploys in a row update the PR in order.
+# A group holds one running and one pending run, and a newly queued run
+# cancels the pending one. A world-deploy `refresh` can retry for about 15
+# minutes, so each refresh runs in its own group and never waits behind
+# another (it only reads). The short `publish` job is what runs one at a time.
 concurrency:
-  group: mvr-cache-${{ github.event_name == 'pull_request' && github.ref || 'refresh' }}
+  group: mvr-cache-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -197,7 +200,13 @@ jobs:
               git checkout -- "${files[@]}"
             fi
             last=$(( attempt == ${#delays[@]} ))
-            bun run gen:mvr
+            # mvr-static and gen-object-registry.ts can fail while MVR is
+            # half-way through indexing a deploy.
+            if ! bun run gen:mvr; then
+              (( last )) && exit 1
+              echo "::warning::gen:mvr failed; MVR may still be indexing."
+              continue
+            fi
             # The generator's output style differs from the repo's formatter.
             bunx biome format --write "${files[@]}"
             if ! bun run scripts/verify-mvr-cache.ts; then
@@ -230,6 +239,10 @@ jobs:
   publish:
     needs: refresh
     runs-on: ubuntu-latest
+    # One publish at a time, so refreshes update the PR in the order they finish.
+    concurrency:
+      group: mvr-cache-publish
+      cancel-in-progress: false
     permissions:
       contents: write # push chore/mvr-cache-refresh
       pull-requests: write # open, update or close its PR
@@ -242,7 +255,9 @@ jobs:
       # The default branch already matches MVR and the chain (e.g. after a
       # manual regeneration landed), so an open refresh PR would only pin an
       # older snapshot. Not after a world deploy: there, no drift can mean MVR
-      # has not indexed the deploy yet.
+      # has not indexed the deploy yet. A refresh PR that a world-deploy run
+      # finds really stale stays open until the next daily or manual run
+      # closes it; don't merge it in the meantime.
       - name: Close a stale PR
         if: needs.refresh.outputs.changed == 'false' && needs.refresh.outputs.world-deploy != 'true'
         env:
