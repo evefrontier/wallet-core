@@ -121,7 +121,7 @@
     "url": "https://github.com/evefrontier/wallet-core/issues"
   },
   "homepage": "https://github.com/evefrontier/wallet-core/tree/main#readme",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "engines": {
     "node": ">=22"
   },
