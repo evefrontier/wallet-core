@@ -28,6 +28,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # Patched in patches/, and a patch only applies to the exact version it
+      # names. A Dependabot bump leaves the patch behind (bun.lock drops it),
+      # so mvr-static crashes. Update it by hand and regenerate the patch.
+      - dependency-name: '@mysten/mvr-static'
     groups:
       # Groups of packages that must share a version, updated together with
       # majors included. Listed first because Dependabot assigns each update
@@ -51,6 +56,33 @@ updates:
         update-types:
           - minor
           - patch
+    commit-message:
+      prefix: build
+      include: scope
+
+  # typedoc has its own package so it can keep TypeScript 6: TypeScript 7's
+  # package has no JS API, and typedoc does not support it yet. Delete this
+  # entry and tools/typedoc once typedoc supports TypeScript 7.
+  - package-ecosystem: bun
+    directory: /tools/typedoc
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # typedoc 0.28.20 supports TypeScript up to 6.0.x.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+      # Patched in tools/typedoc/patches for minimatch 11 (typedoc#3151), and
+      # the patch only applies to 0.28.20. Update by hand: drop the patch if
+      # the new release has the fix, otherwise regenerate it.
+      - dependency-name: typedoc
+    groups:
+      typedoc:
+        patterns:
+          - '*'
     commit-message:
       prefix: build
       include: scope
