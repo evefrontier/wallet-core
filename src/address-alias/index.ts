@@ -122,6 +122,7 @@ export {
 export {
   AliasAcknowledgementRequiredError,
   type AliasSource,
+  AliasSponsorshipNotEligibleError,
   type GeneratedAliasKey,
   type GeneratedProvisionedAlias,
   generateAliasKey,
