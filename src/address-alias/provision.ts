@@ -10,14 +10,21 @@
  * the material out of storage is the consumer's responsibility. Once the user
  * acknowledges they have saved it, `registerAcknowledgedAlias` registers the
  * key's address on-chain as an alias of the zkLogin account, which unblocks
- * signing.
+ * signing. Pass a `sponsor` to have the gateway pay the gas for the account's
+ * first alias.
  */
 
 import type { ClientWithCoreApi } from '@mysten/sui/client'
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519'
-import { normalizeSuiAddress } from '@mysten/sui/utils'
+import { fromBase64, normalizeSuiAddress } from '@mysten/sui/utils'
 import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
+import {
+  type AddressAliasRequest,
+  executeSponsoredTransaction,
+  fetchUnsignedAddressAliasTransaction,
+  type SponsoredTransactionApiContext,
+} from '#src/sponsored-transaction'
 import type { AddressAliasesInfo } from './config'
 import type { LedgerProvisionedAlias } from './provision-ledger'
 import type { PasskeyProvisionedAlias } from './provision-passkey'
@@ -137,6 +144,50 @@ export class AliasAcknowledgementRequiredError extends Error {
   }
 }
 
+/**
+ * Thrown when {@link registerAcknowledgedAlias} is given a `sponsor` for an
+ * account that already has an alias other than its owner. Only the first alias
+ * is sponsored; register further aliases without a sponsor.
+ */
+export class AliasSponsorshipNotEligibleError extends Error {
+  readonly code = 'alias_sponsorship_not_eligible'
+
+  constructor() {
+    super('Only the first address alias of an account is sponsored.')
+    this.name = 'AliasSponsorshipNotEligibleError'
+  }
+}
+
+// Throws unless the account has no alias besides its owner.
+function assertSponsorshipEligible(aliases: string[], owner: string): void {
+  const self = normalizeSuiAddress(owner)
+  if (aliases.some((alias) => normalizeSuiAddress(alias) !== self)) {
+    throw new AliasSponsorshipNotEligibleError()
+  }
+}
+
+// Prepares the alias transaction on the gateway, signs it and has the gateway
+// execute it. `expectedSender` makes wallet-core verify the bytes before the
+// owner signs them.
+async function executeSponsoredAliasTx(
+  request: AddressAliasRequest,
+  owner: string,
+  signer: TransactionBytesSigner,
+  sponsor: SponsoredTransactionApiContext,
+): Promise<string> {
+  const context = { ...sponsor, expectedSender: owner }
+  const { bcsDataB64Bytes, preparationId } =
+    await fetchUnsignedAddressAliasTransaction(request, context)
+  const { signature } = await signer.signTransaction(
+    fromBase64(bcsDataB64Bytes),
+  )
+  const { digest } = await executeSponsoredTransaction(
+    { preparationId, userSignatureB64Bytes: signature },
+    context,
+  )
+  return digest
+}
+
 export interface RegisterAcknowledgedAliasParams {
   suiClient: ClientWithCoreApi
   /** The zkLogin owner address; the sender of the enable/add transactions. */
@@ -158,6 +209,13 @@ export interface RegisterAcknowledgedAliasParams {
   info?: Awaited<ReturnType<typeof getAddressAliases>>
   /** Overrides the default address-alias gas budget for both transactions. */
   gasBudget?: number
+  /**
+   * API gateway context. When set, the gateway pays the gas for `enable` and
+   * `add`, and `gasBudget` is ignored. Only an account with no alias besides
+   * its owner is sponsored; otherwise this throws
+   * {@link AliasSponsorshipNotEligibleError} before anything is sent.
+   */
+  sponsor?: SponsoredTransactionApiContext
 }
 
 /** Digests produced by {@link registerAcknowledgedAlias}. */
@@ -186,7 +244,8 @@ export interface RegisterAcknowledgedAliasResult {
  * (observed on devnet as a shared-object version-contention rejection on
  * `AddressAliasState`, not an on-chain `EAliasAlreadyExists` abort), this
  * re-reads live state before giving up and proceeds to `add` once the object
- * is confirmed to exist.
+ * is confirmed to exist. With a `sponsor`, the gateway's 409 for an account
+ * that already has aliasing enabled takes the same path.
  */
 export async function registerAcknowledgedAlias({
   suiClient,
@@ -196,6 +255,7 @@ export async function registerAcknowledgedAlias({
   acknowledged,
   info,
   gasBudget,
+  sponsor,
 }: RegisterAcknowledgedAliasParams): Promise<RegisterAcknowledgedAliasResult> {
   if (acknowledged !== true) {
     throw new AliasAcknowledgementRequiredError()
@@ -219,6 +279,9 @@ export async function registerAcknowledgedAlias({
   if (normalizedAlias === normalizeSuiAddress(owner)) {
     throw new Error('Cannot register the owner address as its own alias')
   }
+  if (sponsor) {
+    assertSponsorshipEligible(aliasesInfo.addressAliases, owner)
+  }
 
   let enableDigest: string | undefined
   // The object id is derived from the owner, so it is known before `enable`
@@ -226,17 +289,25 @@ export async function registerAcknowledgedAlias({
   const aliasesObjectId = addressAliasesObjectId(owner)
   if (!aliasesInfo.enabled) {
     try {
-      const enableResult = await executeEnableAddressAliasTx({
-        suiClient,
-        sender: owner,
-        signer,
-        gasBudget,
-      })
-      enableDigest = enableResult.digest
+      enableDigest = sponsor
+        ? await executeSponsoredAliasTx(
+            { action: 'enable' },
+            owner,
+            signer,
+            sponsor,
+          )
+        : (
+            await executeEnableAddressAliasTx({
+              suiClient,
+              sender: owner,
+              signer,
+              gasBudget,
+            })
+          ).digest
 
       // Wait for the minted object to propagate so the `add` transaction below
       // can resolve it as an input.
-      await suiClient.core.waitForTransaction({ digest: enableResult.digest })
+      await suiClient.core.waitForTransaction({ digest: enableDigest })
     } catch (enableError) {
       // A concurrent caller (e.g. EVE Vault and the game client registering
       // at the same time) can win the race for the shared `AddressAliasState`
@@ -263,22 +334,32 @@ export async function registerAcknowledgedAlias({
       if (validationError) {
         throw new Error(validationError)
       }
+      if (sponsor) {
+        assertSponsorshipEligible(addressAliasInfo.addressAliases, owner)
+      }
     }
   }
 
-  const addDigest = await executeAddressAliasTx({
-    suiClient,
-    sender: owner,
-    signer,
-    buildBytes: (sender, client) =>
-      addAddressAliasTxBytes(
-        sender,
-        aliasesObjectId,
-        normalizedAlias,
-        client,
-        gasBudget,
-      ),
-  })
+  const addDigest = sponsor
+    ? await executeSponsoredAliasTx(
+        { action: 'add', personalAccessKeyAddress: normalizedAlias },
+        owner,
+        signer,
+        sponsor,
+      )
+    : await executeAddressAliasTx({
+        suiClient,
+        sender: owner,
+        signer,
+        buildBytes: (sender, client) =>
+          addAddressAliasTxBytes(
+            sender,
+            aliasesObjectId,
+            normalizedAlias,
+            client,
+            gasBudget,
+          ),
+      })
 
   return enableDigest === undefined
     ? { addDigest }
