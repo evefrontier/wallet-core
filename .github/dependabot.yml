@@ -35,8 +35,12 @@ updates:
       - dependency-name: '@mysten/mvr-static'
     groups:
       # Groups of packages that must share a version, updated together with
-      # majors included. Listed first because Dependabot assigns each update
-      # to the first group that matches.
+      # majors included. Order does not decide which group a package lands
+      # in: when several groups match, Dependabot picks the one it rates
+      # most specific, and it rates bun-minor-and-patch (with update-types)
+      # above a wildcard like '@mysten/*'. bun-minor-and-patch therefore
+      # excludes these packages itself; keep its exclude-patterns in step
+      # with the patterns here.
       #
       # The Sui SDK packages are released together and depend on each other
       # (a new @mysten/sui major comes with new majors of the others), so
@@ -51,8 +55,15 @@ updates:
         patterns:
           - 'vitest'
           - '@vitest/*'
-      # Minor and patch updates in one PR; each major update gets its own PR.
+      # Minor and patch updates of everything else in one PR; each major
+      # update outside the groups above gets its own PR.
       bun-minor-and-patch:
+        patterns:
+          - '*'
+        exclude-patterns:
+          - '@mysten/*'
+          - 'vitest'
+          - '@vitest/*'
         update-types:
           - minor
           - patch
