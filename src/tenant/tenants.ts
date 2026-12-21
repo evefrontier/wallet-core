@@ -99,6 +99,25 @@ const evePackageIdFor = (currencyMvrName: string): string =>
   packageIdOf(originTag(`${currencyMvrName}::EVE::EVE`))
 
 /**
+ * Origin of the EVE Vault web app for each world tier. No trailing slash.
+ * `dev` has no hosted vault.
+ * @category Constants
+ */
+export const EVE_VAULT_WEB_ORIGINS: Partial<Record<ApiTier, string>> = {
+  live: 'https://evevault.evefrontier.com',
+  ptu: 'https://ptu.evevault.evefrontier.com',
+  uat: 'https://uat.evevault.evefrontier.com',
+  test: 'https://test.evevault.evefrontier.com',
+}
+
+/** The vault web origin of a world tier; throws for a tier with no vault. */
+const vaultWebOriginFor = (tier: ApiTier): string => {
+  const origin = EVE_VAULT_WEB_ORIGINS[tier]
+  if (!origin) throw new Error(`No EVE Vault web app for the "${tier}" tier.`)
+  return origin
+}
+
+/**
  * Per-tenant identity: which world tier it runs, which currency MVR tier its
  * EVE token lives on, and its DataHub host.
  */
@@ -173,7 +192,8 @@ const TENANT_SOURCE: Record<TenantId, TenantSource> = {
   },
 }
 
-/** Per-tenant config: world tier, EVE token package ID (Sui) and DataHub host.
+/** Per-tenant config: world tier, EVE token package ID (Sui), DataHub host and
+ * EVE Vault web app origin.
  * World package ids are per package; see {@link getTenantWorldPackageId}.
  * @category Constants
  */
@@ -186,11 +206,13 @@ export interface TenantConfig {
   datahubHost: string
   /** EVE token (currency) MVR tier this tenant runs. */
   currencyMvrName: string
+  /** EVE Vault web app origin, from {@link EVE_VAULT_WEB_ORIGINS}. */
+  vaultWebOrigin: string
 }
 
 /**
  * Per-tenant config, with the EVE package id resolved from the embedded MVR
- * cache.
+ * cache and the vault web origin from the tenant's world tier.
  * Regenerate the cache with `bun run gen:mvr` after a contract upgrade.
  * @category Constants
  */
@@ -203,6 +225,7 @@ export const TENANT_CONFIG: Record<TenantId, TenantConfig> = Object.fromEntries(
         evePackageId: evePackageIdFor(src.currencyMvrName),
         datahubHost: src.datahubHost,
         currencyMvrName: src.currencyMvrName,
+        vaultWebOrigin: vaultWebOriginFor(src.worldTier),
       } satisfies TenantConfig,
     ],
   ),

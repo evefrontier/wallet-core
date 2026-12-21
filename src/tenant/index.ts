@@ -10,11 +10,13 @@
  *
  * - `TenantId` lists the supported tenants
  * - `DEFAULT_TENANT` identifies the fallback tenant
- * - `TENANT_CONFIG` maps each tenant to its world tier, EVE package ID and
- *   DataHub hostname
+ * - `TENANT_CONFIG` maps each tenant to its world tier, EVE package ID,
+ *   DataHub hostname and EVE Vault web app origin
  * - `getTenantWorldType` / `getTenantWorldPackageId` resolve per-package world
  *   types and package IDs for a tenant
  * - `EVE_PACKAGE_ID_BY_TENANT` exposes the EVE package ID lookup directly
+ * - `EVE_VAULT_WEB_ORIGINS` maps each world tier to its EVE Vault web app
+ *   origin
  * - `deriveEntityObjectId` / `getTenantEntityDerivation` derive a world
  *   entity's object id from its item id and the tenant
  *
