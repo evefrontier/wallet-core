@@ -100,7 +100,7 @@ const evePackageIdFor = (currencyMvrName: string): string =>
 
 /**
  * Per-tenant identity: which world tier it runs, which currency MVR tier its
- * EVE token lives on, and its DataHub host.
+ * EVE token lives on, its DataHub host and its EVE Vault web app origin.
  */
 interface TenantSource {
   /** World package tier, resolved via the embedded MVR cache. */
@@ -109,6 +109,8 @@ interface TenantSource {
   currencyMvrName: string
   /** DataHub API host. */
   datahubHost: string
+  /** Origin of the EVE Vault web app for this tenant. */
+  vaultWebOrigin: string
 }
 
 /**
@@ -120,60 +122,72 @@ const TENANT_SOURCE: Record<TenantId, TenantSource> = {
     worldTier: 'test',
     currencyMvrName: '@evefrontier/currency-test',
     datahubHost: 'world-api-tauceti.test.priv.evefrontier.com',
+    vaultWebOrigin: 'https://test.evevault.evefrontier.com',
   },
   [TenantId.TIAKI]: {
     worldTier: 'test',
     currencyMvrName: '@evefrontier/currency-test',
     datahubHost: 'world-api-tiaki.test.priv.evefrontier.com',
+    vaultWebOrigin: 'https://test.evevault.evefrontier.com',
   },
   [TenantId.TESSERACT]: {
     worldTier: 'test',
     currencyMvrName: '@evefrontier/currency-test',
     datahubHost: 'world-api-tesseract.test.priv.evefrontier.com',
+    vaultWebOrigin: 'https://test.evevault.evefrontier.com',
   },
   [TenantId.TETRA]: {
     worldTier: 'test',
     currencyMvrName: '@evefrontier/currency-test',
     datahubHost: 'world-api-tetra.test.priv.evefrontier.com',
+    vaultWebOrigin: 'https://test.evevault.evefrontier.com',
   },
   [TenantId.TAURUS]: {
     worldTier: 'test',
     currencyMvrName: '@evefrontier/currency-test',
     datahubHost: 'world-api-taurus.test.priv.evefrontier.com',
+    vaultWebOrigin: 'https://test.evevault.evefrontier.com',
   },
   [TenantId.TUNGUSKA]: {
     worldTier: 'test',
     currencyMvrName: '@evefrontier/currency-test',
     datahubHost: 'world-api-tunguska.test.priv.evefrontier.com',
+    vaultWebOrigin: 'https://test.evevault.evefrontier.com',
   },
   [TenantId.UTOPIA]: {
     worldTier: 'uat',
     currencyMvrName: '@evefrontier/currency-uat',
     datahubHost: 'world-api-utopia.uat.priv.evefrontier.com',
+    vaultWebOrigin: 'https://uat.evevault.evefrontier.com',
   },
   [TenantId.UMBRA]: {
     worldTier: 'uat',
     currencyMvrName: '@evefrontier/currency-uat',
     datahubHost: 'world-api-umbra.uat.priv.evefrontier.com',
+    vaultWebOrigin: 'https://uat.evevault.evefrontier.com',
   },
   [TenantId.STILLNESS]: {
     worldTier: 'live',
     currencyMvrName: '@evefrontier/currency',
     datahubHost: 'world-api-stillness.live.pub.evefrontier.com',
+    vaultWebOrigin: 'https://evevault.evefrontier.com',
   },
   [TenantId.LIMINALITY]: {
     worldTier: 'ptu',
     currencyMvrName: '@evefrontier/currency-ptu',
     datahubHost: 'world-api-liminality.ptu.pub.evefrontier.com',
+    vaultWebOrigin: 'https://ptu.evevault.evefrontier.com',
   },
   [TenantId.PENUMBRA]: {
     worldTier: 'ptu',
     currencyMvrName: '@evefrontier/currency-ptu',
     datahubHost: 'world-api-penumbra.ptu.pub.evefrontier.com',
+    vaultWebOrigin: 'https://ptu.evevault.evefrontier.com',
   },
 }
 
-/** Per-tenant config: world tier, EVE token package ID (Sui) and DataHub host.
+/** Per-tenant config: world tier, EVE token package ID (Sui), DataHub host and
+ * EVE Vault web app origin.
  * World package ids are per package; see {@link getTenantWorldPackageId}.
  * @category Constants
  */
@@ -186,6 +200,9 @@ export interface TenantConfig {
   datahubHost: string
   /** EVE token (currency) MVR tier this tenant runs. */
   currencyMvrName: string
+  /** Origin of the EVE Vault web app for this tenant, e.g.
+   * `https://evevault.evefrontier.com`. No trailing slash. */
+  vaultWebOrigin: string
 }
 
 /**
@@ -203,6 +220,7 @@ export const TENANT_CONFIG: Record<TenantId, TenantConfig> = Object.fromEntries(
         evePackageId: evePackageIdFor(src.currencyMvrName),
         datahubHost: src.datahubHost,
         currencyMvrName: src.currencyMvrName,
+        vaultWebOrigin: src.vaultWebOrigin,
       } satisfies TenantConfig,
     ],
   ),

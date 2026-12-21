@@ -71,6 +71,34 @@ describe('tenant', () => {
     })
   })
 
+  describe('TENANT_CONFIG vault web origin', () => {
+    const VAULT_WEB_ORIGIN_BY_TIER = {
+      live: 'https://evevault.evefrontier.com',
+      ptu: 'https://ptu.evevault.evefrontier.com',
+      uat: 'https://uat.evevault.evefrontier.com',
+      test: 'https://test.evevault.evefrontier.com',
+    } as const
+
+    it.each(Object.values(TenantId))(
+      'gives %s the vault web origin of its world tier',
+      (id) => {
+        const { worldTier, vaultWebOrigin } = TENANT_CONFIG[id]
+        expect(vaultWebOrigin).toBe(
+          VAULT_WEB_ORIGIN_BY_TIER[
+            worldTier as keyof typeof VAULT_WEB_ORIGIN_BY_TIER
+          ],
+        )
+      },
+    )
+
+    it('is a bare https origin', () => {
+      for (const { vaultWebOrigin } of Object.values(TENANT_CONFIG)) {
+        expect(new URL(vaultWebOrigin).origin).toBe(vaultWebOrigin)
+        expect(vaultWebOrigin.startsWith('https://')).toBe(true)
+      }
+    })
+  })
+
   /** World tiers the embedded MVR cache covers (all but `live`). */
   const CACHED_WORLD_TIERS = ['dev', 'test', 'uat', 'ptu'] as const
 
