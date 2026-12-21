@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_TENANT,
   EVE_PACKAGE_ID_BY_TENANT,
+  EVE_VAULT_WEB_ORIGINS,
   getMvrCache,
   getTenantWorldPackageId,
   getTenantWorldPackageIds,
@@ -71,31 +72,41 @@ describe('tenant', () => {
     })
   })
 
-  describe('TENANT_CONFIG vault web origin', () => {
-    const VAULT_WEB_ORIGIN_BY_TIER = {
-      live: 'https://evevault.evefrontier.com',
-      ptu: 'https://ptu.evevault.evefrontier.com',
-      uat: 'https://uat.evevault.evefrontier.com',
-      test: 'https://test.evevault.evefrontier.com',
-    } as const
+  describe('EVE_VAULT_WEB_ORIGINS', () => {
+    it('maps each hosted tier to its vault origin', () => {
+      expect(EVE_VAULT_WEB_ORIGINS).toEqual({
+        live: 'https://evevault.evefrontier.com',
+        ptu: 'https://ptu.evevault.evefrontier.com',
+        uat: 'https://uat.evevault.evefrontier.com',
+        test: 'https://test.evevault.evefrontier.com',
+      })
+    })
 
+    it('has no vault for the dev tier', () => {
+      expect(EVE_VAULT_WEB_ORIGINS.dev).toBeUndefined()
+    })
+
+    it('holds bare https origins', () => {
+      for (const origin of Object.values(EVE_VAULT_WEB_ORIGINS)) {
+        expect(origin.startsWith('https://')).toBe(true)
+        expect(new URL(origin).origin).toBe(origin)
+      }
+    })
+  })
+
+  describe('TENANT_CONFIG vault web origin', () => {
     it.each(Object.values(TenantId))(
-      'gives %s the vault web origin of its world tier',
+      'gives %s the vault origin of its world tier',
       (id) => {
         const { worldTier, vaultWebOrigin } = TENANT_CONFIG[id]
-        expect(vaultWebOrigin).toBe(
-          VAULT_WEB_ORIGIN_BY_TIER[
-            worldTier as keyof typeof VAULT_WEB_ORIGIN_BY_TIER
-          ],
-        )
+        expect(vaultWebOrigin).toBe(EVE_VAULT_WEB_ORIGINS[worldTier])
       },
     )
 
-    it('is a bare https origin', () => {
-      for (const { vaultWebOrigin } of Object.values(TENANT_CONFIG)) {
-        expect(new URL(vaultWebOrigin).origin).toBe(vaultWebOrigin)
-        expect(vaultWebOrigin.startsWith('https://')).toBe(true)
-      }
+    it('points stillness at the live vault', () => {
+      expect(TENANT_CONFIG[TenantId.STILLNESS].vaultWebOrigin).toBe(
+        'https://evevault.evefrontier.com',
+      )
     })
   })
 
