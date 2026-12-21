@@ -47,6 +47,8 @@ export const WORLD_TYPE_KEYS = [
   'core::entity_key::EntityKey',
   'core::access_cap::AccessCap',
   'core::entity::Entity',
+  'core::entity::EntityDocked',
+  'core::entity::EntityUndocked',
   'character::identity::Identity',
   'character::identity::CharacterCreated',
   'creation::layout::Layout',
