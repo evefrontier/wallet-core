@@ -34,7 +34,7 @@ When contributing code to wallet-core, please follow these guidelines:
 
 ### Commits and PR titles
 
-Make sure that your commit messages and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). We enforce this in CI by using [wagoid/commitlint-github-action](https://github.com/wagoid/commitlint-github-action).
+Make sure that your PR titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), with a subject that doesn't start with an uppercase character. PRs are squash-merged, so the title becomes the commit on `main`. We enforce this in CI by using [amannn/action-semantic-pull-request](https://github.com/amannn/action-semantic-pull-request). Individual commits on your branch aren't checked.
 
 ### Architecture
 

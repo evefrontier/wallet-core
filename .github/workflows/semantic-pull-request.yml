@@ -1,0 +1,59 @@
+name: Semantic Pull Request
+
+# Checks the PR title, not each commit: a squash merge uses the PR title as the
+# commit on main, so the title is what must follow Conventional Commits.
+# Replaces the commitlint job, which needed an ignore rule so Dependabot PRs
+# didn't fail on their long commit-body lines.
+on:
+  pull_request:
+    branches: [main]
+    # synchronize keeps the check current on every push, which a required
+    # check needs.
+    types: [opened, edited, synchronize, reopened]
+  # mvr-cache.yml's refresh job opens its PR with GITHUB_TOKEN, which starts
+  # no pull_request runs; it dispatches this workflow on the PR branch so the
+  # required check runs on the PR's head commit.
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  main:
+    name: Semantic Pull Request
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Validate PR title
+        if: github.event_name == 'pull_request'
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        with:
+          subjectPattern: ^(?![A-Z]).+$
+          subjectPatternError: |
+            The subject "{subject}" found in the pull request title "{title}"
+            didn't match the configured pattern. Please ensure that the subject
+            doesn't start with an uppercase character.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The action above reads the PR from a pull_request event, which a manual
+      # run doesn't have. Check the title of the open PR from this branch
+      # against the same rules: the action's default types and a subject that
+      # doesn't start with an uppercase character.
+      - name: Validate PR title (manual run)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          title="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base main --state open --json title --jq '.[0].title // empty')"
+          if [[ -z "$title" ]]; then
+            echo "::error::No open PR from $BRANCH into main."
+            exit 1
+          fi
+          pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: [^A-Z]'
+          if [[ ! "$title" =~ $pattern ]]; then
+            echo "::error::The PR title \"$title\" doesn't follow Conventional Commits, or its subject starts with an uppercase character."
+            exit 1
+          fi
+          echo "PR title OK: $title"

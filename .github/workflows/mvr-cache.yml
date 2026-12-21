@@ -20,10 +20,10 @@ name: MVR cache
 # `refresh` builds with a read-only token and hands the regenerated files to
 # `publish`, which runs only git and gh with a write GITHUB_TOKEN. A PR opened
 # with GITHUB_TOKEN starts no pull_request workflows, so `publish` then
-# dispatches ci.yml and zizmor.yml on the PR branch: GitHub does run
-# workflow_dispatch events sent with GITHUB_TOKEN, and the required checks
-# (build, commitlint, zizmor) match by job name on the PR's head commit. No App
-# or personal token is needed.
+# dispatches ci.yml, semantic-pull-request.yml and zizmor.yml on the PR branch:
+# GitHub does run workflow_dispatch events sent with GITHUB_TOKEN, and the
+# required checks (build, Semantic Pull Request, zizmor) match by job name on
+# the PR's head commit. No App or personal token is needed.
 on:
   schedule:
     - cron: '17 6 * * *'
@@ -335,7 +335,7 @@ jobs:
 
           After merging, publish a release so consumers pick it up: Dependabot opens the bumps in evevault and dapps a couple of days later (the install gate plus cooldown).
 
-          The required checks run as manual (\`workflow_dispatch\`) runs of CI and zizmor on this branch, started by the refresh run; a PR opened by GitHub Actions starts no \`pull_request\` runs. To rerun them: \`gh workflow run ci.yml --ref $BRANCH\` and \`gh workflow run zizmor.yml --ref $BRANCH\`.
+          The required checks run as manual (\`workflow_dispatch\`) runs of CI, Semantic Pull Request and zizmor on this branch, started by the refresh run; a PR opened by GitHub Actions starts no \`pull_request\` runs. To rerun them: \`gh workflow run ci.yml --ref $BRANCH\`, \`gh workflow run semantic-pull-request.yml --ref $BRANCH\` and \`gh workflow run zizmor.yml --ref $BRANCH\`.
 
           The next refresh run replaces this branch's commit if it is the bot's only one. If you push a commit here, later runs stop updating this PR until it is merged or closed.
           EOF
@@ -351,4 +351,5 @@ jobs:
 
           # Start the required checks on the commit just pushed.
           gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run semantic-pull-request.yml --ref "$BRANCH"
           gh workflow run zizmor.yml --ref "$BRANCH"
