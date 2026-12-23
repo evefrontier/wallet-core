@@ -127,7 +127,7 @@
   "dependencies": {
     "@mysten/sui": "^3.0.1",
     "@mysten/webcrypto-signer": "^0.3.1",
-    "@mysten/wallet-standard": "^0.22.1",
+    "@mysten/wallet-standard": "^0.23.0",
     "@scure/bip39": "^2.4.0"
   },
   "peerDependencies": {
